@@ -103,6 +103,27 @@ describe("DockerRuntime.parseImage (via scanDockerContainers)", () => {
     expect(service.metadata?.image).toBe("nginx");
   });
 
+  it("uses the configured reference when Docker lists an image ID, including during health checks", async () => {
+    const imageId = `sha256:${"a".repeat(64)}`;
+
+    mockDocker.listContainers.mockResolvedValue([
+      { ...CONTAINER_LIST[0], Image: imageId, ImageID: imageId },
+    ]);
+    mockContainerObj.inspect.mockResolvedValue({
+      ...INSPECT_RESULT,
+      Config: { Image: "traefik:v3.8.0" },
+    });
+
+    const svc = new DockerRuntime();
+    const expected = { image: "traefik", imageTag: "v3.8.0" };
+    const scan = svc.scanDockerContainers(mockDocker as never, "tcp://test-docker:2375");
+
+    expect((await scan.next()).value.metadata).toMatchObject(expected);
+    const map = await svc.getContainersStateMap(mockDocker as never);
+
+    expect(map.get("my-app")).toMatchObject(expected);
+  });
+
   it("deduplicates IPv4/IPv6 port bindings — only one entry per PrivatePort", async () => {
     mockDocker.listContainers.mockResolvedValue(CONTAINER_LIST);
 

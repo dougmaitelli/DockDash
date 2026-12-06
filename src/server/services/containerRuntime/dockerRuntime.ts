@@ -17,10 +17,17 @@ import type { ContainerRuntime, RuntimeStreamOptions, RuntimeTerminalSession } f
 export const DOCKER_STREAM_HEADER_SIZE = 8;
 
 const DOCKER_TIMEOUT_MS = 5_000;
+const IMAGE_ID = /^(?:sha256:)?[a-f0-9]{64}$/i;
 
 export type ContainerStateMap = Map<
   string,
-  { containerId: string; state: string; imageTag: string; imageDigest: string | undefined }
+  {
+    containerId: string;
+    state: string;
+    image?: string;
+    imageTag?: string;
+    imageDigest: string | undefined;
+  }
 >;
 
 type DockerHostClient = { id: string; name: string; host: string; docker: Docker };
@@ -137,7 +144,7 @@ export class DockerRuntime implements ContainerRuntime {
 
       const networks = inspect.NetworkSettings?.Networks || {};
       const networkNames = Object.keys(networks);
-      const { image, tag: imageTag } = this.parseImage(container.Image);
+      const { image, tag: imageTag } = this.parseImage(inspect.Config?.Image || container.Image);
       const imageDigest = await this.fetchImageDigest(docker, inspect.Image);
 
       yield {
@@ -183,10 +190,22 @@ export class DockerRuntime implements ContainerRuntime {
     const map: ContainerStateMap = new Map();
 
     for (const c of containers) {
-      const { tag: imageTag } = this.parseImage(c.Image);
+      let ref = c.Image;
+
+      // Docker may list the immutable image ID instead of the configured name:tag.
+      if (IMAGE_ID.test(ref)) {
+        try {
+          ref = (await docker.getContainer(c.Id).inspect()).Config?.Image || ref;
+        } catch {
+          // Keep the listed state even if this container disappeared during inspection.
+        }
+      }
+
+      const { image, tag: imageTag } = this.parseImage(ref);
       const entry = {
         containerId: c.Id,
         state: c.State,
+        image,
         imageTag,
         imageDigest: digestByImageId.get(c.ImageID),
       };
@@ -214,7 +233,9 @@ export class DockerRuntime implements ContainerRuntime {
     return name.replace(/^\//, "");
   }
 
-  private parseImage(image: string): { image: string; tag: string } {
+  private parseImage(image: string): { image: string; tag?: string } {
+    if (IMAGE_ID.test(image)) return { image };
+
     // Strip digest (sha256:...) if present
     const withoutDigest = image.split("@")[0];
     // Reconstruct the path segments, splitting the tag off the last segment only

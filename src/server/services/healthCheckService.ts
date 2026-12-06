@@ -73,11 +73,17 @@ export class HealthCheckService extends ConcurrentService {
 
           const patch: Partial<ServiceMetadata> = {
             containerId: containerInfo.containerId,
+            ...(containerInfo.image && { image: containerInfo.image }),
             imageTag: newTag,
             imageDigest: containerInfo.imageDigest,
           };
 
-          if (hasUpdate && newTag !== prevTag && this.isUpdateApplied(newTag, latestVersion)) {
+          if (
+            hasUpdate &&
+            newTag &&
+            newTag !== prevTag &&
+            this.isUpdateApplied(newTag, latestVersion)
+          ) {
             patch.hasUpdate = false;
             patch.latestVersion = "";
           }
