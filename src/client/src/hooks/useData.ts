@@ -178,6 +178,19 @@ export function useServices() {
     setServices((prev) => prev.filter((s) => s.id !== id));
   }, []);
 
+  const assignLabels = useCallback(async (serviceIds: string[], labels: string[]) => {
+    const res = await serviceApi.assignLabels({ serviceIds, labels });
+    const updates = new Map(res.data.map((service) => [service.id, service]));
+
+    setServices((previous) =>
+      previous.map((service) => {
+        const updated = updates.get(service.id);
+
+        return updated ? { ...service, ...updated } : service;
+      }),
+    );
+  }, []);
+
   const addToDashboard = useCallback(async (id: string) => {
     await serviceApi.addToDashboard(id);
     setServices((prev) => prev.map((s) => (s.id === id ? { ...s, onDashboard: true } : s)));
@@ -195,6 +208,7 @@ export function useServices() {
     refresh,
     addService,
     updateService,
+    assignLabels,
     removeService,
     addToDashboard,
     removeFromDashboard,
@@ -205,17 +219,27 @@ export function useDashboard() {
   const base = useServices();
   const [positionsById, setPositionsById] = useState<Record<string, ServicePosition>>({});
   const [links, setLinks] = useState<ServiceLink[]>([]);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
+  const [dashboardLoading, setDashboardLoading] = useState(true);
 
   const refreshDashboardExtras = useCallback(async () => {
-    const res = await dashboardApi.get();
-    const positions: Record<string, ServicePosition> = {};
+    setDashboardLoading(true);
+    setDashboardError(null);
+    try {
+      const res = await dashboardApi.get();
+      const positions: Record<string, ServicePosition> = {};
 
-    for (const s of res.data.services) {
-      if (s.position) positions[s.id!] = s.position;
+      for (const s of res.data.services) {
+        if (s.position) positions[s.id!] = s.position;
+      }
+
+      setPositionsById(positions);
+      setLinks(res.data.links);
+    } catch (error) {
+      setDashboardError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDashboardLoading(false);
     }
-
-    setPositionsById(positions);
-    setLinks(res.data.links);
   }, []);
 
   useEffect(() => {
@@ -280,8 +304,8 @@ export function useDashboard() {
     allServices: base.services,
     services,
     links,
-    loading: base.loading,
-    error: base.error,
+    loading: base.loading || dashboardLoading,
+    error: base.error ?? dashboardError,
     refresh,
     updatePosition,
     addService: base.addService,

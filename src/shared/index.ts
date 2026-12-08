@@ -1,3 +1,4 @@
+export * from "./resourceQuantity.js";
 export * from "./responseSchemas.js";
 export * from "./Service.js";
 export * from "./serviceCapabilities.js";

@@ -50,6 +50,7 @@ import { EditLinkModal } from "../modals/EditLinkModal";
 import { ServiceDrawer, Tab as DrawerTab } from "../modals/ServiceDrawer";
 import { EmptyOverlay } from "./EmptyOverlay";
 import { ErrorOverlay } from "./ErrorOverlay";
+import { orderFlowServices } from "./nodeGeometry";
 import { UpdatesPopover } from "./UpdatesPopover";
 
 import "@xyflow/react/dist/style.css";
@@ -100,7 +101,7 @@ const NODE_HEIGHT = 120;
 const DEFAULT_CONTAINER_WIDTH = 400;
 const DEFAULT_CONTAINER_HEIGHT = 280;
 
-function getLinkColor(type: string): string {
+function getLinkColor(type: ServiceLinkType): string {
   return LINK_TYPES.find((candidate) => candidate.value === type)?.color || "var(--accent-gray)";
 }
 
@@ -184,6 +185,7 @@ function ServiceFlowNode({ id, data, selected }: NodeProps<ServiceFlowNode>) {
 
   return (
     <div
+      data-service-id={id}
       className={cn(
         "flow-service-node",
         isContainer && "flow-service-node--container",
@@ -302,6 +304,9 @@ function ServiceFlowNode({ id, data, selected }: NodeProps<ServiceFlowNode>) {
           <span className="size-1.5 rounded-full bg-current" />
           {service.status}
         </div>
+        <span className="ml-1 rounded bg-warning/10 px-1.5 py-px text-[0.65rem] text-warning">
+          {service.source}
+        </span>
         {isContainer && (
           <div className="flow-service-node__container-label">Contained services</div>
         )}
@@ -405,7 +410,7 @@ function toFlowEdges(links: ServiceLink[], services: ServiceWithPosition[]): Ser
 function DashboardFlow(props: DashboardCanvasProps) {
   const {
     allServices,
-    services,
+    services: rawServices,
     links,
     loading,
     error,
@@ -419,6 +424,7 @@ function DashboardFlow(props: DashboardCanvasProps) {
     removeService,
     removeFromDashboard,
   } = props;
+  const services = useMemo(() => orderFlowServices(rawServices), [rawServices]);
   const { t } = useTranslation();
   const [addingService, setAddingService] = useState(false);
   const [editingLink, setEditingLink] = useState<ServiceLink | null>(null);
@@ -462,9 +468,6 @@ function DashboardFlow(props: DashboardCanvasProps) {
           (childCounts.get(service.position.parentId) ?? 0) + 1,
         );
     });
-    const ordered = [...services].sort(
-      (a, b) => Number(!!a.position?.parentId) - Number(!!b.position?.parentId),
-    );
     const portsByTarget = new Map<string, Set<number>>();
 
     links.forEach((link) => {
@@ -476,7 +479,7 @@ function DashboardFlow(props: DashboardCanvasProps) {
       portsByTarget.set(link.targetId, ports);
     });
 
-    return ordered.map((service, index) => {
+    return services.map((service, index) => {
       const isContainer = childCounts.has(service.id!);
       const cols = Math.max(3, Math.ceil(Math.sqrt(services.length)));
       const position: ServicePosition = service.position ?? {
@@ -713,59 +716,63 @@ function DashboardFlow(props: DashboardCanvasProps) {
       </div>
 
       <div className="flow-dashboard-canvas">
-        <ReactFlow<ServiceFlowNode, ServiceFlowEdge>
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onNodeDragStop={onNodeDragStop}
-          onConnect={(connection) => void onConnect(connection)}
-          connectionLineType={ConnectionLineType.SmoothStep}
-          connectionLineStyle={{ stroke: "var(--primary)", strokeWidth: 2 }}
-          onNodeDoubleClick={(_event, node) => openNode(node.data.service)}
-          onEdgeDoubleClick={(_event, edge) =>
-            setEditingLink(links.find((link) => link.id === edge.id) ?? null)
-          }
-          onNodesDelete={(deleted) => deleted.forEach((node) => void removeFromDashboard(node.id))}
-          snapToGrid={snapToGrid}
-          snapGrid={[24, 24]}
-          minZoom={0.25}
-          maxZoom={3}
-          panOnScroll
-          selectionOnDrag
-          deleteKeyCode={["Delete", "Backspace"]}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background
-            variant={BackgroundVariant.Dots}
-            gap={24}
-            size={1.2}
-            color="var(--border-color)"
-          />
-          <Controls position="bottom-left" showInteractive={false} />
-          <MiniMap
-            position="bottom-right"
-            pannable
-            zoomable
-            nodeColor={(node) => {
-              const data = (node as ServiceFlowNode).data;
-              const service = data.service;
+        <div className="absolute inset-0">
+          <ReactFlow<ServiceFlowNode, ServiceFlowEdge>
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onNodeDragStop={onNodeDragStop}
+            onConnect={(connection) => void onConnect(connection)}
+            connectionLineType={ConnectionLineType.SmoothStep}
+            connectionLineStyle={{ stroke: "var(--primary)", strokeWidth: 2 }}
+            onNodeDoubleClick={(_event, node) => openNode(node.data.service)}
+            onEdgeDoubleClick={(_event, edge) =>
+              setEditingLink(links.find((link) => link.id === edge.id) ?? null)
+            }
+            onNodesDelete={(deleted) =>
+              deleted.forEach((node) => void removeFromDashboard(node.id))
+            }
+            snapToGrid={snapToGrid}
+            snapGrid={[24, 24]}
+            minZoom={0.25}
+            maxZoom={3}
+            panOnScroll
+            selectionOnDrag
+            deleteKeyCode={["Delete", "Backspace"]}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={24}
+              size={1.2}
+              color="var(--border-color)"
+            />
+            <Controls position="bottom-left" showInteractive={false} />
+            <MiniMap
+              position="bottom-right"
+              pannable
+              zoomable
+              nodeColor={(node) => {
+                const data = (node as ServiceFlowNode).data;
+                const service = data.service;
 
-              return data.isContainer
-                ? "#8b5cf6"
-                : service.status === ServiceStatus.UP
-                  ? "#22c55e"
-                  : service.status === ServiceStatus.DOWN
-                    ? "#ef4444"
-                    : "#94a3b8";
-            }}
-            nodeStrokeColor="#0f172a"
-            nodeStrokeWidth={2}
-            maskColor="rgba(15, 23, 42, 0.62)"
-          />
-        </ReactFlow>
+                return data.isContainer
+                  ? "#8b5cf6"
+                  : service.status === ServiceStatus.UP
+                    ? "#22c55e"
+                    : service.status === ServiceStatus.DOWN
+                      ? "#ef4444"
+                      : "#94a3b8";
+              }}
+              nodeStrokeColor="#0f172a"
+              nodeStrokeWidth={2}
+              maskColor="rgba(15, 23, 42, 0.62)"
+            />
+          </ReactFlow>
+        </div>
       </div>
 
       {addingService && (

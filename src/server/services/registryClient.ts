@@ -1,9 +1,11 @@
 import axios from "axios";
 
 import { DOCKER_LATEST_TAG } from "../lib/constants.js";
+import { httpErrorSummary } from "../lib/httpRequest.js";
 import { logger } from "../lib/logService.js";
 import { fetchRegistryToken } from "./registry/auth.js";
 import { getProvider, Registry } from "./registry/providers.js";
+import { containsUpdate } from "./registry/tagScan.js";
 import type { ImageRef } from "./registry/types.js";
 import { MANIFEST_ACCEPT, REQUEST_TIMEOUT } from "./registry/types.js";
 
@@ -56,9 +58,9 @@ export class RegistryClient {
    * Returns the manifest digest (e.g. "sha256:abc123") for the given image
    * ref, or null if it cannot be determined.
    */
-  async getManifestDigest(ref: ImageRef): Promise<string | null> {
+  async getManifestDigest(ref: ImageRef, signal?: AbortSignal): Promise<string | null> {
     try {
-      const token = await fetchRegistryToken(ref.registry, ref.repository);
+      const token = await fetchRegistryToken(ref.registry, ref.repository, undefined, signal);
       const url = `https://${ref.registry}/v2/${ref.repository}/manifests/${ref.tag}`;
       const headers: Record<string, string> = { Accept: MANIFEST_ACCEPT };
 
@@ -67,6 +69,7 @@ export class RegistryClient {
       // Prefer HEAD to avoid downloading the manifest body
       try {
         const resp = await axios.head(url, {
+          signal,
           headers,
           timeout: REQUEST_TIMEOUT,
           validateStatus: (s) => s < 500,
@@ -80,6 +83,7 @@ export class RegistryClient {
       }
 
       const resp = await axios.get(url, {
+        signal,
         headers,
         timeout: REQUEST_TIMEOUT,
         validateStatus: (s) => s < 500,
@@ -90,7 +94,7 @@ export class RegistryClient {
       return (resp.headers["docker-content-digest"] as string) ?? null;
     } catch (err) {
       logger.warn(
-        `Registry: failed to fetch manifest digest for ${ref.registry}/${ref.repository}:${ref.tag} — ${err instanceof Error ? err.message : String(err)}`,
+        `Registry: failed to fetch manifest digest for ${ref.registry}/${ref.repository}:${ref.tag} — ${httpErrorSummary(err)}`,
       );
 
       return null;
@@ -98,18 +102,26 @@ export class RegistryClient {
   }
 
   /**
-   * Returns tags for the given repository relevant to the given tag prefix.
-   * Delegates to the appropriate provider based on the registry hostname.
+   * A complete lookup may be empty. A capped lookup is usable only when it
+   * proves an update exists; null means unknown (failure or inconclusive cap).
    */
-  async getRepositoryTags(ref: ImageRef, prefix = ""): Promise<string[]> {
+  async getRepositoryTags(
+    ref: ImageRef,
+    prefix = "",
+    signal?: AbortSignal,
+  ): Promise<string[] | null> {
     try {
-      return await getProvider(ref.registry).getRepositoryTags(ref, prefix);
+      const result = await getProvider(ref.registry).scanRepositoryTags(ref, prefix, signal);
+
+      if (result.failed || (!result.complete && !containsUpdate(result.tags, ref.tag))) return null;
+
+      return result.tags;
     } catch (err) {
       logger.warn(
-        `Registry: failed to fetch tags for ${ref.registry}/${ref.repository} — ${err instanceof Error ? err.message : String(err)}`,
+        `Registry: failed to fetch tags for ${ref.registry}/${ref.repository} — ${httpErrorSummary(err)}`,
       );
 
-      return [];
+      return null;
     }
   }
 }

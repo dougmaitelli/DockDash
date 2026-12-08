@@ -1,5 +1,6 @@
 import axios from "axios";
 
+import { httpErrorSummary } from "../../lib/httpRequest.js";
 import { logger } from "../../lib/logService.js";
 import { REQUEST_TIMEOUT } from "./types.js";
 
@@ -30,10 +31,12 @@ export async function fetchRegistryToken(
   registry: string,
   repository: string,
   basicAuth?: { username: string; password: string },
+  signal?: AbortSignal,
 ): Promise<string | null> {
   try {
     // Ping /v2/ to get a WWW-Authenticate challenge
     const ping = await axios.get(`https://${registry}/v2/`, {
+      signal,
       timeout: REQUEST_TIMEOUT,
       validateStatus: (s) => s === 200 || s === 401,
     });
@@ -49,6 +52,7 @@ export async function fetchRegistryToken(
     if (!parsed) return null;
 
     const tokenResp = await axios.get(parsed.realm, {
+      signal,
       params: { ...parsed.params, scope: `repository:${repository}:pull` },
       ...(basicAuth ? { auth: basicAuth } : {}),
       timeout: REQUEST_TIMEOUT,
@@ -57,7 +61,7 @@ export async function fetchRegistryToken(
     return (tokenResp.data?.token ?? tokenResp.data?.access_token ?? null) as string | null;
   } catch (err) {
     logger.warn(
-      `Registry: failed to fetch auth token for ${registry}/${repository} — ${err instanceof Error ? err.message : String(err)}`,
+      `Registry: failed to fetch auth token for ${registry}/${repository} — ${httpErrorSummary(err)}`,
     );
 
     return null;

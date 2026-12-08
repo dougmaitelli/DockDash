@@ -152,7 +152,7 @@ export const savePositionsResponseSchema = z
   .strip();
 
 export const checkAllServicesResponseSchema = z
-  .object({ status: z.string(), message: z.string() })
+  .object({ status: z.literal("running"), message: z.string() })
   .strip();
 
 export const containerStatsResponseSchema = z
@@ -161,10 +161,11 @@ export const containerStatsResponseSchema = z
     memoryUsed: z.number(),
     memoryLimit: z.number(),
     memoryPercent: z.number(),
-    networkRx: z.number(),
-    networkTx: z.number(),
-    blockRead: z.number(),
-    blockWrite: z.number(),
+    networkScope: z.enum(["pod", "container"]).optional(),
+    networkRx: z.number().nullable(),
+    networkTx: z.number().nullable(),
+    blockRead: z.number().nullable(),
+    blockWrite: z.number().nullable(),
   })
   .strip();
 
@@ -181,7 +182,8 @@ export const changelogResponseSchema = z.discriminatedUnion("available", [
   z
     .object({
       available: z.literal(true),
-      release: changelogReleaseResponseSchema,
+      // Intermediate release notes may exist without a GitHub release for the target image tag.
+      release: changelogReleaseResponseSchema.optional(),
       releases: z.array(changelogReleaseResponseSchema),
     })
     .strip(),

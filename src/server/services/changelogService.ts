@@ -1,18 +1,23 @@
 import axios from "axios";
 import Docker from "dockerode";
+import { aborted } from "node:util";
 
 import type { Service } from "@shared";
 import type { ChangelogRelease, ChangelogResponse } from "@shared";
 
 import { config } from "../lib/config.js";
+import { httpErrorSummary } from "../lib/httpRequest.js";
 import { logger } from "../lib/logService.js";
 import { TagParser } from "../lib/tagParser.js";
 import { dockerRuntime } from "./containerRuntime/dockerRuntime.js";
+import { REQUEST_TIMEOUT } from "./registry/types.js";
 
 const GITHUB_API = "https://api.github.com";
+const RELEASES_PER_PAGE = 100;
+const MAX_RELEASE_PAGES = 50;
 const OCI_SOURCE_LABEL = "org.opencontainers.image.source";
 
-// In-memory cache: serviceId+tag → result (only successful lookups are cached)
+// In-memory cache scoped to the service, image and requested range.
 const cache = new Map<string, ChangelogResponse>();
 
 export class ChangelogService {
@@ -20,7 +25,7 @@ export class ChangelogService {
     return config.githubToken ? { Authorization: `Bearer ${config.githubToken}` } : {};
   }
 
-  private async resolveGithubRepo(service: Service): Promise<string | null> {
+  private async resolveGithubRepo(service: Service, signal?: AbortSignal): Promise<string | null> {
     // 1. Try OCI label from running container
     const dockerHostId = service.metadata?.dockerHostId;
     const resolvedHost = dockerHostId ? dockerRuntime.resolveHost(dockerHostId) : undefined;
@@ -29,8 +34,20 @@ export class ChangelogService {
     if (resolvedHost && containerId) {
       try {
         const docker: Docker = dockerRuntime.createDockerClientForHost(resolvedHost);
-        const info = await docker.getContainer(containerId).inspect();
-        const imageInfo = await docker.getImage(info.Image).inspect();
+        const info = await docker
+          .getContainer(containerId)
+          .inspect(signal ? { abortSignal: signal } : {});
+
+        signal?.throwIfAborted();
+        // Dockerode image inspect has no abort option. The Docker client timeout
+        // bounds the request; stop waiting immediately if the scan is cancelled.
+        const inspection = docker.getImage(info.Image).inspect();
+        const imageInfo = signal
+          ? await Promise.race([inspection, aborted(signal, inspection)])
+          : await inspection;
+
+        if (!imageInfo) return null;
+
         const labels: Record<string, string> = imageInfo.Config?.Labels ?? {};
         const source = labels[OCI_SOURCE_LABEL];
 
@@ -50,7 +67,7 @@ export class ChangelogService {
       } catch (err) {
         logger.warn(
           `Changelog: failed to inspect image for "${service.name}" — falling back to image name resolution:`,
-          err,
+          httpErrorSummary(err),
         );
       }
     }
@@ -75,8 +92,7 @@ export class ChangelogService {
     return null;
   }
 
-  private async fetchRelease(repo: string, tag: string): Promise<ChangelogRelease | null> {
-    const headers = this.authHeaders();
+  private releaseTagCandidates(tag: string): Set<string> {
     const seen = new Set<string>();
     const addWithVVariant = (t: string) => {
       seen.add(t);
@@ -102,12 +118,25 @@ export class ChangelogService {
       }
     }
 
-    const candidates = [...seen];
+    return seen;
+  }
+
+  private async fetchRelease(
+    repo: string,
+    tag: string,
+    signal?: AbortSignal,
+  ): Promise<ChangelogRelease | null> {
+    const headers = this.authHeaders();
+    const candidates = this.releaseTagCandidates(tag);
 
     for (const candidate of candidates) {
+      if (signal?.aborted) return null;
+
       try {
         const { data } = await axios.get(`${GITHUB_API}/repos/${repo}/releases/tags/${candidate}`, {
           headers,
+          signal,
+          timeout: REQUEST_TIMEOUT,
         });
 
         return {
@@ -131,11 +160,13 @@ export class ChangelogService {
           if (status !== 404) {
             logger.warn(
               `Changelog: unexpected HTTP ${status} fetching release tag "${candidate}" for ${repo} —`,
-              err.message,
+              httpErrorSummary(err),
             );
           }
         } else {
-          logger.warn(`Changelog: error fetching release tag "${candidate}" for ${repo} —`, err);
+          logger.warn(
+            `Changelog: error fetching release tag "${candidate}" for ${repo} — ${httpErrorSummary(err)}`,
+          );
         }
         // try next candidate
       }
@@ -157,24 +188,31 @@ export class ChangelogService {
     repo: string,
     currentTag: string,
     latestTag: string,
-  ): Promise<ChangelogRelease[]> {
+  ): Promise<{ releases: ChangelogRelease[]; complete: boolean }> {
     const current = TagParser.extractSemVer(currentTag);
     const latest = TagParser.extractSemVer(latestTag);
 
-    if (!current || !latest) return [];
+    if (!current || !latest) return { releases: [], complete: true };
+
+    let complete = false;
 
     const releases: ChangelogRelease[] = [];
     const seenVersions = new Set<string>();
+    const targetTags = this.releaseTagCandidates(latestTag);
 
     // GitHub returns releases newest first. Continue until a page is not full so ranges
     // spanning more than one API page still include every intervening release.
-    for (let page = 1; ; page++) {
+    for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
       try {
         const { data } = await axios.get(`${GITHUB_API}/repos/${repo}/releases`, {
           headers: this.authHeaders(),
-          params: { per_page: 100, page },
+          timeout: REQUEST_TIMEOUT,
+          params: { per_page: RELEASES_PER_PAGE, page },
         });
-        const pageReleases: Record<string, unknown>[] = Array.isArray(data) ? data : [];
+
+        if (!Array.isArray(data)) break;
+
+        const pageReleases: Record<string, unknown>[] = data;
 
         for (const item of pageReleases) {
           if (item.draft === true) continue;
@@ -186,7 +224,9 @@ export class ChangelogService {
 
           if (TagParser.compareSemVer(parsed, current) <= 0) continue;
 
-          if (TagParser.compareSemVer(parsed, latest) > 0) continue;
+          const comparison = TagParser.compareSemVer(parsed, latest);
+
+          if (comparison > 0 || (comparison === 0 && !targetTags.has(tag))) continue;
 
           // A repository can publish multiple variants for one numeric version. Prefer the
           // first one returned by GitHub and show each version only once.
@@ -198,14 +238,32 @@ export class ChangelogService {
           releases.push(this.toRelease(item));
         }
 
-        if (pageReleases.length < 100) break;
+        if (pageReleases.length < RELEASES_PER_PAGE) {
+          complete = true;
+          break;
+        }
       } catch (err) {
-        logger.warn(`Changelog: failed to list releases for ${repo} —`, err);
+        logger.warn(`Changelog: failed to list releases for ${repo} — ${httpErrorSummary(err)}`);
         break;
       }
     }
 
-    return releases.sort((a, b) => TagParser.compareSemVer(b.version, a.version));
+    return {
+      releases: releases.sort((a, b) => TagParser.compareSemVer(b.version, a.version)),
+      complete,
+    };
+  }
+
+  async fetchReleaseUrl(
+    service: Service,
+    tag: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    const repo = await this.resolveGithubRepo(service, signal);
+
+    if (!repo) return undefined;
+
+    return (await this.fetchRelease(repo, tag, signal))?.htmlUrl;
   }
 
   async fetchChangelog(service: Service): Promise<ChangelogResponse> {
@@ -215,7 +273,12 @@ export class ChangelogService {
 
     if (!tag) return { available: false, reason: "No image tag available" };
 
-    const cacheKey = `${service.id}:${tag}`;
+    const cacheKey = JSON.stringify([
+      service.id,
+      service.metadata?.image,
+      service.metadata?.imageTag,
+      tag,
+    ]);
     const cached = cache.get(cacheKey);
 
     if (cached) return cached;
@@ -231,17 +294,18 @@ export class ChangelogService {
     }
 
     let releases: ChangelogRelease[] = [];
+    let complete = true;
 
     if (
       service.metadata?.hasUpdate &&
       service.metadata.imageTag &&
       service.metadata.latestVersion
     ) {
-      releases = await this.fetchReleasesBetween(
+      ({ releases, complete } = await this.fetchReleasesBetween(
         repo,
         service.metadata.imageTag,
         service.metadata.latestVersion,
-      );
+      ));
     }
 
     // Preserve exact-tag lookup (including its tag variants) as a fallback for repositories
@@ -259,9 +323,11 @@ export class ChangelogService {
       };
     }
 
-    const result: ChangelogResponse = { available: true, release: releases[0], releases };
+    const targetTags = this.releaseTagCandidates(tag);
+    const release = releases.find((entry) => targetTags.has(entry.version));
+    const result: ChangelogResponse = { available: true, ...(release && { release }), releases };
 
-    cache.set(cacheKey, result);
+    if (complete) cache.set(cacheKey, result);
 
     return result;
   }

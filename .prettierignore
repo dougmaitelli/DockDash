@@ -1,3 +1,14 @@
 node_modules
+.pnpm-store/
 dist
 *.db
+**/pnpm-lock.yaml
+**/.astro/
+**/playwright-report/
+**/test-results/
+coverage/
+.claude/
+.agents/
+.codex/
+CLAUDE.md
+drizzle/meta/

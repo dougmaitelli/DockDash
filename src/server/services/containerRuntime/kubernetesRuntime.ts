@@ -11,13 +11,16 @@ import {
   ServiceSource,
   ServiceStatus,
 } from "@shared";
+import { parseResourceQuantity } from "@shared/resourceQuantity.js";
 import type { FileContentResponse, FileEntry } from "@shared/responseSchemas.js";
 
 import { serviceRepository } from "../../db/serviceRepository.js";
 import { config } from "../../lib/config.js";
 import { detectProtocolByPort } from "../../lib/constants.js";
+import { fileReadError, type FileReadOptions, runFileRead } from "../../lib/fileRead.js";
 import { terminalService } from "../terminalService.js";
-import type { ContainerRuntime, RuntimeTerminalSession } from "./types.js";
+import { diskCounters, networkCounters } from "./kubernetesMetrics.js";
+import type { ContainerRuntime, RuntimeStreamOptions, RuntimeTerminalSession } from "./types.js";
 
 type Client = { context: string; id: string; kc: k8s.KubeConfig; api: k8s.CoreV1Api };
 
@@ -31,6 +34,34 @@ export interface KubernetesHealth {
 
 export class KubernetesRuntime implements ContainerRuntime {
   private readonly clients = new Map<string, Client>();
+  private readonly nodeMetrics = new Map<
+    string,
+    { expires: number; result: Promise<{ summary: unknown; cadvisor: string }> }
+  >();
+
+  private nodeStats(client: Client, node: string) {
+    const key = `${client.id}/${node}`;
+    const cached = this.nodeMetrics.get(key);
+
+    if (cached && cached.expires > Date.now()) return cached.result;
+
+    for (const [id, entry] of this.nodeMetrics)
+      if (entry.expires <= Date.now()) this.nodeMetrics.delete(id);
+
+    const result = Promise.all([
+      client.api
+        .connectGetNodeProxyWithPath({ name: node, path: "stats/summary" })
+        .then((raw) => (typeof raw === "string" ? JSON.parse(raw) : raw))
+        .catch(() => null),
+      client.api
+        .connectGetNodeProxyWithPath({ name: node, path: "metrics/cadvisor" })
+        .catch(() => ""),
+    ]).then(([summary, cadvisor]) => ({ summary, cadvisor }));
+
+    this.nodeMetrics.set(key, { expires: Date.now() + 5000, result });
+
+    return result;
+  }
 
   constructor() {
     if (config.kubernetesEnabled !== "true") return;
@@ -268,7 +299,7 @@ export class KubernetesRuntime implements ContainerRuntime {
     await this.restart(service);
   }
 
-  async logs(service: Service): Promise<PassThrough> {
+  async logs(service: Service, _options: RuntimeStreamOptions): Promise<PassThrough> {
     const client = this.resolve(service);
     const output = new PassThrough();
     const abort = await new k8s.Log(client.kc).log(
@@ -284,10 +315,16 @@ export class KubernetesRuntime implements ContainerRuntime {
     return output;
   }
 
-  async terminal(service: Service): Promise<NodeJS.ReadWriteStream> {
+  async terminal(service: Service, options: RuntimeStreamOptions): Promise<NodeJS.ReadWriteStream> {
     const client = this.resolve(service);
     const stdin = new PassThrough();
     let socket: { close(): void } | undefined;
+    const closeSocket = () => {
+      const current = socket;
+
+      socket = undefined;
+      current?.close();
+    };
     const stream = new Duplex({
       read() {},
       write(chunk, _encoding, callback) {
@@ -295,32 +332,66 @@ export class KubernetesRuntime implements ContainerRuntime {
       },
       final(callback) {
         stdin.end();
-        socket?.close();
+        closeSocket();
         callback();
+      },
+      destroy(error, callback) {
+        stdin.destroy();
+        stdout.destroy();
+        stderr.destroy();
+        closeSocket();
+        callback(error);
       },
     });
     const stdout = new PassThrough();
     const stderr = new PassThrough();
 
-    stdout.on("data", (chunk) => stream.push(chunk));
-    stderr.on("data", (chunk) => stream.push(chunk));
-    socket = await new k8s.Exec(client.kc).exec(
-      service.metadata!.namespace!,
-      service.metadata!.podName!,
-      service.metadata!.containerName!,
-      [
-        "/bin/sh",
-        "-c",
-        "TERM=xterm-256color; export TERM; [ -x /bin/bash ] && exec bash || exec sh",
-      ],
-      stdout,
-      stderr,
-      stdin,
-      true,
-      () => {
-        stream.push(null);
-      },
-    );
+    // Errors can arrive before the asynchronous exec setup returns to the route.
+    stream.once("error", closeSocket);
+    const forwardOutput = (chunk: Buffer) => {
+      if (stream.destroyed) return;
+
+      // The Kubernetes websocket client ignores writable backpressure.
+      if (stream.readableLength + chunk.length > options.maxBufferBytes) {
+        stream.destroy(new Error("Terminal output buffer limit exceeded"));
+
+        return;
+      }
+
+      stream.push(chunk);
+    };
+
+    stdout.on("data", forwardOutput);
+    stderr.on("data", forwardOutput);
+    socket = await new k8s.Exec(client.kc)
+      .exec(
+        service.metadata!.namespace!,
+        service.metadata!.podName!,
+        service.metadata!.containerName!,
+        [
+          "/bin/sh",
+          "-c",
+          "TERM=xterm-256color; export TERM; [ -x /bin/bash ] && exec bash || exec sh",
+        ],
+        stdout,
+        stderr,
+        stdin,
+        true,
+        () => {
+          stream.push(null);
+        },
+      )
+      .catch((error: unknown) => {
+        stream.destroy();
+
+        throw error;
+      });
+
+    if (stream.destroyed) {
+      closeSocket();
+
+      throw stream.errored ?? new Error("Terminal stream closed during setup");
+    }
 
     return stream;
   }
@@ -330,14 +401,16 @@ export class KubernetesRuntime implements ContainerRuntime {
     service: Service,
     _cols: number,
     _rows: number,
+    options: RuntimeStreamOptions,
   ): Promise<RuntimeTerminalSession> {
-    return terminalService.registerSession(userSessionId, await this.terminal(service));
+    return terminalService.registerSession(userSessionId, await this.terminal(service, options));
   }
 
   private async execCapture(
     service: Service,
     command: string[],
     input?: string,
+    capture?: { maxBytes: number; signal: AbortSignal },
   ): Promise<{ stdout: string; stderr: string }> {
     const client = this.resolve(service);
     const stdout = new PassThrough();
@@ -346,10 +419,57 @@ export class KubernetesRuntime implements ContainerRuntime {
     const out: Buffer[] = [];
     const errors: Buffer[] = [];
 
-    stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    stderr.on("data", (chunk: Buffer) => errors.push(chunk));
-
     await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let bytes = 0;
+      let socket: { close?: () => void } | undefined;
+      const closeSocket = () => {
+        const current = socket;
+
+        socket = undefined;
+        current?.close?.();
+      };
+      const finish = (error?: Error) => {
+        if (settled) return;
+
+        settled = true;
+        capture?.signal.removeEventListener("abort", abort);
+        closeSocket();
+        stdout.destroy();
+        stderr.destroy();
+        stdin.destroy();
+
+        if (error) reject(error);
+        else resolve();
+      };
+      const abort = () => finish(capture?.signal.reason);
+      const collect = (chunks: Buffer[], chunk: Buffer) => {
+        if (settled) return;
+
+        bytes += chunk.length;
+
+        if (capture && bytes > capture.maxBytes) {
+          finish(fileReadError("File exceeds the read size limit", 413));
+
+          return;
+        }
+
+        chunks.push(chunk);
+      };
+
+      stdout.on("error", finish);
+      stderr.on("error", finish);
+      stdin.on("error", finish);
+      stdout.on("data", (chunk: Buffer) => collect(out, chunk));
+      stderr.on("data", (chunk: Buffer) => collect(errors, chunk));
+      capture?.signal.addEventListener("abort", abort, { once: true });
+
+      if (capture?.signal.aborted) {
+        abort();
+
+        return;
+      }
+
       new k8s.Exec(client.kc)
         .exec(
           service.metadata!.namespace!,
@@ -361,14 +481,17 @@ export class KubernetesRuntime implements ContainerRuntime {
           stdin,
           false,
           (status) => {
-            if (status.status === "Failure") reject(new Error(status.message ?? "Exec failed"));
-            else resolve();
+            if (status.status === "Failure") finish(new Error(status.message ?? "Exec failed"));
+            else finish();
           },
         )
-        .then(() => {
-          stdin.end(input);
+        .then((connection) => {
+          socket = connection;
+
+          if (settled) closeSocket();
+          else stdin.end(input);
         })
-        .catch(reject);
+        .catch((error: Error) => finish(error));
     });
 
     return {
@@ -415,12 +538,32 @@ export class KubernetesRuntime implements ContainerRuntime {
     });
   }
 
-  async readFile(service: Service, path: string): Promise<FileContentResponse> {
-    const result = await this.execCapture(service, ["cat", "--", path]);
+  async readFile(
+    service: Service,
+    path: string,
+    options: FileReadOptions,
+  ): Promise<FileContentResponse> {
+    return runFileRead(options, async (signal) => {
+      const result = await this.execCapture(
+        service,
+        [
+          "timeout",
+          `${Math.ceil(options.timeoutMs / 1000)}s`,
+          "sh",
+          "-c",
+          '[ -f "$1" ] && [ ! -L "$1" ] || { echo "Only regular files can be read" >&2; exit 1; }; exec head -c "$2" -- "$1"',
+          "sh",
+          path,
+          String(options.maxBytes + 1),
+        ],
+        undefined,
+        { maxBytes: options.maxBytes, signal },
+      );
 
-    if (!result.stdout && result.stderr.trim()) throw new Error(result.stderr.trim());
+      if (!result.stdout && result.stderr.trim()) throw new Error(result.stderr.trim());
 
-    return { path, content: result.stdout };
+      return { path, content: result.stdout };
+    });
   }
 
   async writeFile(service: Service, path: string, content: string): Promise<void> {
@@ -431,8 +574,7 @@ export class KubernetesRuntime implements ContainerRuntime {
     );
   }
 
-  async stats(_service: Service): Promise<ContainerStats> {
-    const service = _service;
+  async stats(service: Service): Promise<ContainerStats> {
     const client = this.resolve(service);
     const metrics = await new k8s.Metrics(client.kc).getPodMetrics(service.metadata!.namespace!);
     const usage = metrics.items
@@ -448,43 +590,42 @@ export class KubernetesRuntime implements ContainerRuntime {
     const spec = pod.spec?.containers.find(
       (container) => container.name === service.metadata!.containerName,
     );
-    const memoryUsed = this.bytes(usage.memory);
-    const memoryLimit = this.bytes(String(spec?.resources?.limits?.memory ?? "0"));
+    const memoryUsed = parseResourceQuantity(usage.memory);
+    let memoryLimit = parseResourceQuantity(String(spec?.resources?.limits?.memory ?? "0"));
+
+    if (!memoryLimit && pod.spec?.nodeName) {
+      const node = await client.api.readNode({ name: pod.spec.nodeName });
+
+      memoryLimit = parseResourceQuantity(
+        String(node.status?.allocatable?.memory ?? node.status?.capacity?.memory ?? "0"),
+      );
+    }
+
+    if (!memoryLimit) throw new Error("Memory limit or node memory capacity is unavailable");
+
+    const extra = pod.spec?.nodeName ? await this.nodeStats(client, pod.spec.nodeName) : null;
+    const network = networkCounters(
+      extra?.summary,
+      pod.metadata?.uid,
+      service.metadata!.namespace!,
+      service.metadata!.podName!,
+    );
+    const disk = diskCounters(
+      extra?.cadvisor ?? "",
+      service.metadata!.namespace!,
+      service.metadata!.podName!,
+      service.metadata!.containerName!,
+    );
 
     return {
-      cpuPercent: Math.round(this.cores(usage.cpu) * 1000) / 10,
+      cpuPercent: Math.round(parseResourceQuantity(usage.cpu) * 1000) / 10,
       memoryUsed,
       memoryLimit,
-      memoryPercent: memoryLimit ? Math.round((memoryUsed / memoryLimit) * 1000) / 10 : 0,
-      networkRx: 0,
-      networkTx: 0,
-      blockRead: 0,
-      blockWrite: 0,
+      memoryPercent: Math.round((memoryUsed / memoryLimit) * 1000) / 10,
+      ...network,
+      networkScope: "pod",
+      ...disk,
     };
-  }
-
-  private cores(value: string): number {
-    if (value.endsWith("n")) return Number(value.slice(0, -1)) / 1e9;
-
-    if (value.endsWith("u")) return Number(value.slice(0, -1)) / 1e6;
-
-    if (value.endsWith("m")) return Number(value.slice(0, -1)) / 1e3;
-
-    return Number(value);
-  }
-
-  private bytes(value: string): number {
-    const units: Record<string, number> = {
-      Ki: 1024,
-      Mi: 1024 ** 2,
-      Gi: 1024 ** 3,
-      K: 1e3,
-      M: 1e6,
-      G: 1e9,
-    };
-    const match = value.match(/^([\d.]+)([A-Za-z]+)?$/);
-
-    return match ? Number(match[1]) * (units[match[2] ?? ""] ?? 1) : 0;
   }
 }
 

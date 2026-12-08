@@ -23,6 +23,8 @@ DockDash treats update checks differently depending on the image tag:
 | A version tag such as `1.25`, `v1.25.3`, or `release-1.25.3-alpine` | Finds compatible tags in the registry and compares their numeric version components while preserving the tag's prefix and suffix family |
 | A floating tag such as `latest`, `stable`, or `dev`                 | Falls back to comparing the locally running image digest with the registry digest                                                       |
 
+Docker Hub requests recently updated tags first, and authenticated GHCR checks recent package versions first. Both stop at the first page containing a compatible newer tag and report the highest compatible version seen on that page—an available update, not necessarily the highest version ever published. Generic Registry v2 (including the GHCR fallback) does not assume newest-first ordering. Each traversal starts fresh and is capped at 50 pages. An inconclusive cap or lookup error leaves the previous status unchanged. The scheduled job collects results before updating service status and sending notifications. Shutdown or a five-minute deadline cancels the whole batch without publishing partial results.
+
 When a newer version is found, DockDash:
 
 1. Reports the running and available versions in the dashboard and notifications.
@@ -66,35 +68,35 @@ This makes version pinning the expected workflow rather than an obstacle. You de
 <table>
 <tr>
 <td width="33%">
-<a href="screenshots/1.png"><img src="screenshots/1.png" alt="Dashboard canvas"></a>
+<a href="screenshots/desktop-dark/dashboard.png"><img src="screenshots/desktop-dark/dashboard.png" alt="Dashboard canvas"></a>
 <p><em>Interactive canvas — services connected by drawn links, annotated with live health badges and update availability indicators.</em></p>
 </td>
 <td width="33%">
-<a href="screenshots/2.png"><img src="screenshots/2.png" alt="Service drawer — Details tab"></a>
+<a href="screenshots/desktop-dark/service-certificate.png"><img src="screenshots/desktop-dark/service-certificate.png" alt="Service drawer — Details tab"></a>
 <p><em>Service drawer (Details tab) — HTTPS configuration and live certificate details, including trust, expiration, issuer, and deployment status.</em></p>
 </td>
 <td width="33%">
-<a href="screenshots/3.png"><img src="screenshots/3.png" alt="Service drawer — Resource monitor"></a>
+<a href="screenshots/desktop-dark/service-resources.png"><img src="screenshots/desktop-dark/service-resources.png" alt="Service drawer — Resource monitor"></a>
 <p><em>Service drawer (Details tab) — live and historical CPU, memory, network, and disk usage for the selected container.</em></p>
 </td>
 </tr>
 <tr>
 <td width="33%">
-<a href="screenshots/4.png"><img src="screenshots/4.png" alt="Services table"></a>
+<a href="screenshots/desktop-dark/services.png"><img src="screenshots/desktop-dark/services.png" alt="Services table"></a>
 <p><em>Services table — flat list of all discovered services with reusable labels, live status, image version, ports, and certificate health.</em></p>
 </td>
 <td width="33%">
-<a href="screenshots/5.png"><img src="screenshots/5.png" alt="Service drawer — Changelog tab"></a>
+<a href="screenshots/desktop-dark/service-changelog.png"><img src="screenshots/desktop-dark/service-changelog.png" alt="Service drawer — Changelog tab"></a>
 <p><em>Service drawer (Changelog tab) — GitHub release notes fetched automatically for the running image version.</em></p>
 </td>
 <td width="33%">
-<a href="screenshots/6.png"><img src="screenshots/6.png" alt="Service drawer — Files tab"></a>
+<a href="screenshots/desktop-dark/service-files.png"><img src="screenshots/desktop-dark/service-files.png" alt="Service drawer — Files tab"></a>
 <p><em>Service drawer (Files tab) — browse a container's filesystem and view or edit text files directly in the UI.</em></p>
 </td>
 </tr>
 <tr>
 <td width="33%">
-<a href="screenshots/7.png"><img src="screenshots/7.png" alt="Service drawer — Terminal tab"></a>
+<a href="screenshots/desktop-dark/service-terminal.png"><img src="screenshots/desktop-dark/service-terminal.png" alt="Service drawer — Terminal tab"></a>
 <p><em>Service drawer (Terminal tab) — interactive shell inside any container, themed to match the active UI theme.</em></p>
 </td>
 </tr>
@@ -190,11 +192,14 @@ pnpm dev             # starts both Vite (port 8081) and the Express server (port
 pnpm dev:mock        # same as dev but with no Docker dependency — uses an in-memory database pre-seeded with six containers and 30 days of synthetic health and resource history
 pnpm test            # run the server-side test suite
 pnpm test:coverage   # run tests with V8 coverage report (output: coverage/)
+pnpm test:e2e:docker # browser integration tests and screenshot comparisons
 pnpm typecheck       # type-check client and server
 pnpm lint:fix        # auto-fix lint and formatting
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the complete development workflow, database migration guidance, required checks, and pull-request expectations.
+
+See [Browser tests](e2e/README.md) for local debugging, CI reports, and updating screenshot baselines for intentional UI changes.
 
 ## Community and support
 

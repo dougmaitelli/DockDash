@@ -1,3 +1,4 @@
+import { REQUEST_TIMEOUT } from "@server/services/registry/types.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Service } from "@shared";
@@ -80,6 +81,37 @@ describe("ChangelogService", () => {
 
   afterEach(() => vi.clearAllMocks());
 
+  describe("notification release links", () => {
+    it("resolves the requested update tag, including its v-prefixed variant", async () => {
+      mockAxios.get
+        .mockRejectedValueOnce(new Error("not found"))
+        .mockResolvedValueOnce({ data: mockGithubRelease("v2.0.0") });
+
+      await expect(changelogService.fetchReleaseUrl(makeService(), "2.0.0")).resolves.toBe(
+        "https://github.com/owner/repo/releases/tag/v2.0.0",
+      );
+      expect(mockAxios.get).toHaveBeenLastCalledWith(
+        "https://api.github.com/repos/owner/my-app/releases/tags/v2.0.0",
+        expect.objectContaining({ timeout: REQUEST_TIMEOUT }),
+      );
+    });
+
+    it("returns no link when the image repository cannot be resolved", async () => {
+      await expect(
+        changelogService.fetchReleaseUrl(makeService({ metadata: { image: "nginx" } }), "1.26"),
+      ).resolves.toBeUndefined();
+      expect(mockAxios.get).not.toHaveBeenCalled();
+    });
+
+    it("returns no link when GitHub has no matching release", async () => {
+      mockAxios.get.mockRejectedValue(new Error("not found"));
+
+      await expect(
+        changelogService.fetchReleaseUrl(makeService(), "2.0.0"),
+      ).resolves.toBeUndefined();
+    });
+  });
+
   describe("GitHub repository resolution", () => {
     it("resolves from the org.opencontainers.image.source OCI label", async () => {
       const containerInspect = { Image: "sha256:abc", Config: {} };
@@ -107,7 +139,7 @@ describe("ChangelogService", () => {
 
       if (!result.available) throw new Error("Expected available changelog");
 
-      expect(result.release.version).toBe("v1.0.0");
+      expect(result.release?.version).toBe("v1.0.0");
     });
 
     it("resolves from a GHCR image name when no OCI label is present", async () => {
@@ -166,7 +198,7 @@ describe("ChangelogService", () => {
 
       if (!result.available) throw new Error("Expected available changelog");
 
-      expect(result.release.version).toBe("v1.0.0");
+      expect(result.release?.version).toBe("v1.0.0");
       expect(mockAxios.get).toHaveBeenCalledTimes(2);
       // Verify the second attempt used the "v"-prefixed tag in the URL
       expect(mockAxios.get).toHaveBeenNthCalledWith(
@@ -196,7 +228,7 @@ describe("ChangelogService", () => {
 
       if (!result.available) throw new Error("Expected available changelog");
 
-      expect(result.release.version).toBe("1.4");
+      expect(result.release?.version).toBe("1.4");
       expect(mockAxios.get).toHaveBeenNthCalledWith(
         1,
         expect.stringContaining("/tags/1.4.0"),
@@ -227,7 +259,7 @@ describe("ChangelogService", () => {
 
       if (!result.available) throw new Error("Expected available changelog");
 
-      expect(result.release.version).toBe("1.2");
+      expect(result.release?.version).toBe("1.2");
       expect(mockAxios.get).toHaveBeenCalledTimes(5);
     });
 
@@ -250,6 +282,31 @@ describe("ChangelogService", () => {
   });
 
   describe("release ranges", () => {
+    it.each([true, false])(
+      "keeps intermediate notes across tag conventions (target present: %s)",
+      async (targetPresent) => {
+        const svc = makeService({
+          metadata: {
+            image: "owner/proxy",
+            imageTag: "v0.5.0",
+            latestVersion: "3.4",
+            hasUpdate: true,
+          },
+        });
+        const tags = ["v3.4-rc1", ...(targetPresent ? ["v3.4"] : []), "v0.6.0", "v0.5.0"];
+
+        mockAxios.get.mockResolvedValueOnce({ data: tags.map(mockGithubRelease) });
+        const result = await changelogService.fetchChangelog(svc);
+
+        if (!result.available) throw new Error("Expected available changelog");
+
+        expect(result.releases.map((entry) => entry.version)).toEqual(
+          targetPresent ? ["v3.4", "v0.6.0"] : ["v0.6.0"],
+        );
+        expect(result.release?.version).toBe(targetPresent ? "v3.4" : undefined);
+      },
+    );
+
     it("returns every release newer than the current version through the latest version", async () => {
       const svc = makeService({
         metadata: {
@@ -284,7 +341,7 @@ describe("ChangelogService", () => {
       expect(result.release).toEqual(result.releases[0]);
       expect(mockAxios.get).toHaveBeenCalledWith(
         expect.stringMatching(/\/repos\/owner\/my-app\/releases$/),
-        expect.objectContaining({ params: { per_page: 100, page: 1 } }),
+        expect.objectContaining({ params: { per_page: 100, page: 1 }, timeout: REQUEST_TIMEOUT }),
       );
     });
   });
@@ -320,6 +377,27 @@ describe("ChangelogService", () => {
   });
 
   describe("caching", () => {
+    it("retries the range after a later page fails", async () => {
+      const svc = makeService({
+        metadata: { image: "owner/app", imageTag: "1.0", latestVersion: "1.2", hasUpdate: true },
+      });
+      const fullPage = Array.from({ length: 100 }, () => mockGithubRelease("1.2"));
+
+      mockAxios.get
+        .mockResolvedValueOnce({ data: fullPage })
+        .mockRejectedValueOnce(new Error("unavailable"))
+        .mockResolvedValueOnce({ data: fullPage })
+        .mockResolvedValueOnce({ data: [mockGithubRelease("1.1")] });
+      expect(await changelogService.fetchChangelog(svc)).toMatchObject({
+        releases: [{ version: "1.2" }],
+      });
+      expect(await changelogService.fetchChangelog(svc)).toMatchObject({
+        releases: [{ version: "1.2" }, { version: "1.1" }],
+      });
+      await changelogService.fetchChangelog(svc);
+      expect(mockAxios.get).toHaveBeenCalledTimes(4);
+    });
+
     it("caches a successful result so the GitHub API is only called once", async () => {
       const svc = makeService({ metadata: { image: "owner/my-app", imageTag: "v1.0.0" } });
 

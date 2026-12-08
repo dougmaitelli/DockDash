@@ -4,6 +4,7 @@ import { ServiceSource, ServiceStatus } from "@shared";
 
 const mockDb = vi.hoisted(() => ({
   getServices: vi.fn(),
+  getService: vi.fn(),
   updateServiceMetadata: vi.fn(),
 }));
 
@@ -14,7 +15,13 @@ const mockRegistryClient = vi.hoisted(() => ({
 }));
 
 const mockNotificationService = vi.hoisted(() => ({
+  configured: true,
   notify: vi.fn().mockResolvedValue(undefined),
+}));
+const fetchReleaseUrl = vi.hoisted(() => vi.fn());
+
+vi.mock("@server/services/changelogService.js", () => ({
+  changelogService: { fetchReleaseUrl },
 }));
 
 vi.mock("@server/db/serviceRepository.js", () => ({ serviceRepository: mockDb }));
@@ -49,7 +56,12 @@ function makeDockerService(overrides: Record<string, unknown> = {}) {
 describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockDb.getService.mockImplementation((id) =>
+      mockDb.getServices().find((service: { id: string }) => service.id === id),
+    );
     mockNotificationService.notify.mockResolvedValue(undefined);
+    mockNotificationService.configured = true;
+    fetchReleaseUrl.mockResolvedValue(undefined);
     // Default: parseImageRef returns a valid ref
     mockRegistryClient.parseImageRef.mockReturnValue({
       registry: "registry-1.docker.io",
@@ -61,6 +73,27 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
   afterEach(() => {
     vi.clearAllMocks();
   });
+
+  it.each(["image", "imageTag", "imageDigest", "deleted"])(
+    "discards a scan if the service changes: %s",
+    async (field) => {
+      const svc = makeDockerService();
+
+      mockDb.getServices.mockReturnValue([svc]);
+      mockRegistryClient.getRepositoryTags.mockImplementationOnce(async () => {
+        mockDb.getService.mockReturnValue(
+          field === "deleted"
+            ? undefined
+            : { ...svc, metadata: { ...svc.metadata, [field]: "changed" } },
+        );
+
+        return ["1.26"];
+      });
+      await updateCheckerService.checkAllServicesForUpdates();
+      expect(mockDb.updateServiceMetadata).not.toHaveBeenCalled();
+      expect(mockNotificationService.notify).not.toHaveBeenCalled();
+    },
+  );
 
   describe("latest tag", () => {
     it("sets hasUpdate when the registry digest differs from the local digest", async () => {
@@ -177,6 +210,48 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
       );
     });
 
+    it.each([
+      ["0.12.0-slim", "v0.12.0-slim"],
+      ["v0.12.0-slim", "0.12.0-slim"],
+      ["0.12-slim", "v0.12.0-slim"],
+      ["0.12.0-slim", "v0.12.0.0-slim"],
+    ])("does not report equivalent tags %s → %s as updates", async (imageTag, registryTag) => {
+      const svc = makeDockerService({
+        metadata: { image: "nginx", imageTag, hasUpdate: true, latestVersion: registryTag },
+      });
+
+      mockDb.getServices.mockReturnValue([svc]);
+      mockRegistryClient.getRepositoryTags.mockResolvedValue([registryTag]);
+
+      await updateCheckerService.checkAllServicesForUpdates();
+
+      expect(mockDb.updateServiceMetadata).toHaveBeenCalledWith(
+        "svc-1",
+        expect.objectContaining({ hasUpdate: false }),
+      );
+      expect(mockNotificationService.notify).not.toHaveBeenCalled();
+    });
+
+    it("detects a newer version across a v prefix change", async () => {
+      const svc = makeDockerService({
+        metadata: { image: "nginx", imageTag: "0.12.0-slim", hasUpdate: false },
+      });
+
+      mockDb.getServices.mockReturnValue([svc]);
+      mockRegistryClient.getRepositoryTags.mockResolvedValue([
+        "v0.12.0-slim",
+        "v0.13.0-slim",
+        "v0.14.0-alpine",
+      ]);
+
+      await updateCheckerService.checkAllServicesForUpdates();
+
+      expect(mockDb.updateServiceMetadata).toHaveBeenCalledWith(
+        "svc-1",
+        expect.objectContaining({ hasUpdate: true, latestVersion: "v0.13.0-slim" }),
+      );
+    });
+
     it("does not set hasUpdate when already at the latest tag", async () => {
       const svc = makeDockerService();
 
@@ -277,6 +352,83 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
   });
 
   describe("notification gating", () => {
+    it("does not invent release links for digest-only updates", async () => {
+      mockDb.getServices.mockReturnValue([
+        makeDockerService({
+          metadata: {
+            image: "owner/app",
+            imageTag: "latest",
+            imageDigest: "sha256:old",
+            hasUpdate: false,
+          },
+        }),
+      ]);
+      mockRegistryClient.getManifestDigest.mockResolvedValue("sha256:new");
+
+      await updateCheckerService.checkAllServicesForUpdates();
+
+      expect(fetchReleaseUrl).not.toHaveBeenCalled();
+      expect(mockNotificationService.notify).toHaveBeenCalledWith(
+        "notifications.updateAvailable",
+        "• notifications.updateEntry",
+        "warning",
+      );
+    });
+
+    it("includes each service's matching GitHub release link in a combined notification", async () => {
+      const first = makeDockerService();
+      const second = makeDockerService({
+        id: "svc-2",
+        name: "second-app",
+        source: ServiceSource.KUBERNETES,
+      });
+
+      mockDb.getServices.mockReturnValue([first, second]);
+      mockRegistryClient.getRepositoryTags.mockResolvedValue(["1.25", "1.26"]);
+      fetchReleaseUrl.mockImplementation(
+        async (service) => `https://github.com/owner/${service.name}/releases/tag/v1.26`,
+      );
+
+      await updateCheckerService.checkAllServicesForUpdates();
+
+      expect(fetchReleaseUrl).toHaveBeenCalledWith(first, "1.26", undefined);
+      expect(fetchReleaseUrl).toHaveBeenCalledWith(second, "1.26", undefined);
+      expect(mockNotificationService.notify).toHaveBeenCalledWith(
+        "notifications.updatesAvailable",
+        "• notifications.updateEntry\n  https://github.com/owner/my-app/releases/tag/v1.26\n• notifications.updateEntry\n  https://github.com/owner/second-app/releases/tag/v1.26",
+        "warning",
+      );
+    });
+
+    it.each([undefined, new Error("GitHub unavailable")])(
+      "still notifies when no release link is available (%s)",
+      async (result) => {
+        mockDb.getServices.mockReturnValue([makeDockerService()]);
+        mockRegistryClient.getRepositoryTags.mockResolvedValue(["1.25", "1.26"]);
+
+        if (result instanceof Error) fetchReleaseUrl.mockRejectedValue(result);
+        else fetchReleaseUrl.mockResolvedValue(result);
+
+        await updateCheckerService.checkAllServicesForUpdates();
+
+        expect(mockNotificationService.notify).toHaveBeenCalledWith(
+          "notifications.updateAvailable",
+          "• notifications.updateEntry",
+          "warning",
+        );
+      },
+    );
+
+    it("does not look up release links when Apprise is disabled", async () => {
+      mockNotificationService.configured = false;
+      mockDb.getServices.mockReturnValue([makeDockerService()]);
+      mockRegistryClient.getRepositoryTags.mockResolvedValue(["1.25", "1.26"]);
+
+      await updateCheckerService.checkAllServicesForUpdates();
+
+      expect(fetchReleaseUrl).not.toHaveBeenCalled();
+    });
+
     it("sends a notification for a newly discovered update", async () => {
       const svc = makeDockerService();
 
@@ -299,6 +451,7 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
       await updateCheckerService.checkAllServicesForUpdates();
 
       expect(mockNotificationService.notify).not.toHaveBeenCalled();
+      expect(fetchReleaseUrl).not.toHaveBeenCalled();
     });
   });
 
@@ -385,6 +538,55 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
       "svc-1",
       expect.objectContaining({ hasUpdate: false }),
     );
+  });
+
+  it("waits for collection before changing status and drops a now-stale result", async () => {
+    const first = makeDockerService();
+    const second = makeDockerService({ id: "second" });
+    let finish!: (tags: string[]) => void;
+
+    mockDb.getServices.mockReturnValue([first, second]);
+    mockRegistryClient.getRepositoryTags.mockResolvedValueOnce(["1.26"]).mockReturnValueOnce(
+      new Promise<string[]>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const check = updateCheckerService.checkAllServicesForUpdates();
+
+    await expect.poll(() => mockRegistryClient.getRepositoryTags.mock.calls.length).toBe(2);
+    expect(mockDb.updateServiceMetadata).not.toHaveBeenCalled();
+    mockDb.getServices.mockReturnValue([second]);
+    finish(["1.25"]);
+    await check;
+    expect(mockDb.updateServiceMetadata).toHaveBeenCalledOnce();
+    expect(mockDb.updateServiceMetadata).toHaveBeenCalledWith(
+      "second",
+      expect.objectContaining({ hasUpdate: false }),
+    );
+    expect(mockNotificationService.notify).not.toHaveBeenCalled();
+  });
+
+  it("does not publish a cancelled batch or start queued lookups", async () => {
+    const controller = new AbortController();
+
+    mockDb.getServices.mockReturnValue(
+      Array.from({ length: 6 }, (_, i) => makeDockerService({ id: String(i) })),
+    );
+    mockRegistryClient.getRepositoryTags.mockImplementation(
+      async (_ref, _prefix, signal: AbortSignal) => {
+        await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+
+        return ["1.26"];
+      },
+    );
+    const check = updateCheckerService.checkAllServicesForUpdates(controller.signal);
+
+    await expect.poll(() => mockRegistryClient.getRepositoryTags.mock.calls.length).toBe(5);
+    controller.abort();
+    await check;
+    expect(mockRegistryClient.getRepositoryTags).toHaveBeenCalledTimes(5);
+    expect(mockDb.updateServiceMetadata).not.toHaveBeenCalled();
+    expect(mockNotificationService.notify).not.toHaveBeenCalled();
   });
 
   it("limits concurrent registry update checks", async () => {

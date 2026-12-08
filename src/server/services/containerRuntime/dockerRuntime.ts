@@ -8,18 +8,26 @@ import type { FileContentResponse, FileEntry } from "@shared/responseSchemas.js"
 
 import { config } from "../../lib/config.js";
 import { detectProtocolByPort, DOCKER_LATEST_TAG } from "../../lib/constants.js";
+import type { FileReadOptions } from "../../lib/fileRead.js";
 import { fileService } from "../fileService.js";
 import { terminalService } from "../terminalService.js";
-import type { ContainerRuntime, RuntimeTerminalSession } from "./types.js";
+import type { ContainerRuntime, RuntimeStreamOptions, RuntimeTerminalSession } from "./types.js";
 
 // Docker multiplexed stream header: 1 byte type + 3 bytes padding + 4 bytes payload length
 export const DOCKER_STREAM_HEADER_SIZE = 8;
 
 const DOCKER_TIMEOUT_MS = 5_000;
+const IMAGE_ID = /^(?:sha256:)?[a-f0-9]{64}$/i;
 
 export type ContainerStateMap = Map<
   string,
-  { containerId: string; state: string; imageTag: string; imageDigest: string | undefined }
+  {
+    containerId: string;
+    state: string;
+    image?: string;
+    imageTag?: string;
+    imageDigest: string | undefined;
+  }
 >;
 
 type DockerHostClient = { id: string; name: string; host: string; docker: Docker };
@@ -136,7 +144,7 @@ export class DockerRuntime implements ContainerRuntime {
 
       const networks = inspect.NetworkSettings?.Networks || {};
       const networkNames = Object.keys(networks);
-      const { image, tag: imageTag } = this.parseImage(container.Image);
+      const { image, tag: imageTag } = this.parseImage(inspect.Config?.Image || container.Image);
       const imageDigest = await this.fetchImageDigest(docker, inspect.Image);
 
       yield {
@@ -182,10 +190,22 @@ export class DockerRuntime implements ContainerRuntime {
     const map: ContainerStateMap = new Map();
 
     for (const c of containers) {
-      const { tag: imageTag } = this.parseImage(c.Image);
+      let ref = c.Image;
+
+      // Docker may list the immutable image ID instead of the configured name:tag.
+      if (IMAGE_ID.test(ref)) {
+        try {
+          ref = (await docker.getContainer(c.Id).inspect()).Config?.Image || ref;
+        } catch {
+          // Keep the listed state even if this container disappeared during inspection.
+        }
+      }
+
+      const { image, tag: imageTag } = this.parseImage(ref);
       const entry = {
         containerId: c.Id,
         state: c.State,
+        image,
         imageTag,
         imageDigest: digestByImageId.get(c.ImageID),
       };
@@ -213,7 +233,9 @@ export class DockerRuntime implements ContainerRuntime {
     return name.replace(/^\//, "");
   }
 
-  private parseImage(image: string): { image: string; tag: string } {
+  private parseImage(image: string): { image: string; tag?: string } {
+    if (IMAGE_ID.test(image)) return { image };
+
     // Strip digest (sha256:...) if present
     const withoutDigest = image.split("@")[0];
     // Reconstruct the path segments, splitting the tag off the last segment only
@@ -283,6 +305,7 @@ export class DockerRuntime implements ContainerRuntime {
 
   async openLogStream(
     container: Docker.Container,
+    options: RuntimeStreamOptions,
   ): Promise<NodeJS.ReadableStream & { destroy: () => void }> {
     const inspect = await container.inspect();
     const isTty = inspect.Config?.Tty ?? false;
@@ -300,16 +323,33 @@ export class DockerRuntime implements ContainerRuntime {
           return;
         }
 
+        if (output.destroyed) {
+          (stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
+
+          return;
+        }
+
         output.once("close", () =>
           (stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.(),
         );
 
-        const emitLines = (chunk: Buffer) =>
-          chunk
-            .toString("utf8")
-            .split("\n")
-            .filter(Boolean)
-            .forEach((line) => output.write(line));
+        output.on("drain", () => stream.resume());
+        const emitLines = (chunk: Buffer) => {
+          for (const line of chunk.toString("utf8").split("\n").filter(Boolean)) {
+            if (output.destroyed) return;
+
+            if (
+              output.readableLength + output.writableLength + Buffer.byteLength(line) >
+              options.maxBufferBytes
+            ) {
+              output.destroy(new Error("Log output buffer limit exceeded"));
+
+              return;
+            }
+
+            if (!output.write(line)) stream.pause();
+          }
+        };
 
         if (isTty) {
           stream.on("data", emitLines);
@@ -321,6 +361,12 @@ export class DockerRuntime implements ContainerRuntime {
 
             while (buf.length >= DOCKER_STREAM_HEADER_SIZE) {
               const size = buf.readUInt32BE(4);
+
+              if (size > options.maxBufferBytes) {
+                output.destroy(new Error("Log frame size limit exceeded"));
+
+                return;
+              }
 
               if (buf.length < DOCKER_STREAM_HEADER_SIZE + size) break;
 
@@ -357,8 +403,11 @@ export class DockerRuntime implements ContainerRuntime {
     return this.getContainerStats(this.getContainer(service));
   }
 
-  logs(service: Service): Promise<NodeJS.ReadableStream & { destroy: () => void }> {
-    return this.openLogStream(this.getContainer(service));
+  logs(
+    service: Service,
+    options: RuntimeStreamOptions,
+  ): Promise<NodeJS.ReadableStream & { destroy: () => void }> {
+    return this.openLogStream(this.getContainer(service), options);
   }
 
   openTerminal(
@@ -366,6 +415,7 @@ export class DockerRuntime implements ContainerRuntime {
     service: Service,
     cols: number,
     rows: number,
+    _options: RuntimeStreamOptions,
   ): Promise<RuntimeTerminalSession> {
     return terminalService.openSession(userSessionId, this.getContainer(service), cols, rows);
   }
@@ -374,8 +424,8 @@ export class DockerRuntime implements ContainerRuntime {
     return fileService.listFiles(this.getContainer(service), path);
   }
 
-  readFile(service: Service, path: string): Promise<FileContentResponse> {
-    return fileService.readFile(this.getContainer(service), path);
+  readFile(service: Service, path: string, options: FileReadOptions): Promise<FileContentResponse> {
+    return fileService.readFile(this.getContainer(service), path, options);
   }
 
   writeFile(service: Service, path: string, content: string): Promise<void> {

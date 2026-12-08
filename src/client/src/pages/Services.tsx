@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isAxiosError } from "axios";
 
 import type { Service } from "@shared";
 import { isContainerService, ServiceSource, ServiceStatus } from "@shared";
@@ -7,13 +8,16 @@ import type { UpdateServiceRequest } from "@shared/requestSchemas.js";
 
 import { CertificateHealthDot } from "@/components/CertificateHealthDot";
 import { Icons } from "@/components/Icons";
+import { PageContainer } from "@/components/PageContainer";
 import { PortTag } from "@/components/PortTag";
 import { ServiceIcon } from "@/components/ServiceIcon";
+import { ServiceLabelInput } from "@/components/ServiceLabelInput";
 import type { SortState } from "@/components/Table";
 import { FilterHeader, SortHeader } from "@/components/Table";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { Checkbox } from "@/components/ui/Checkbox";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/utils";
 
@@ -106,7 +110,9 @@ function ServiceHost({ service }: { service: Service }) {
 
   return (
     <div className="flex items-center gap-1.5">
-      <span>{service.host}</span>
+      <span className="truncate" title={service.host}>
+        {service.host}
+      </span>
       <CertificateHealthDot health={certificateHealth} />
     </div>
   );
@@ -124,6 +130,7 @@ export default function Services() {
     refresh,
     addService,
     updateService,
+    assignLabels: assignServiceLabels,
     removeService,
     addToDashboard,
   } = useServices();
@@ -135,6 +142,44 @@ export default function Services() {
   const [sort, setSort] = useState<SortState<SortColumn>>({ column: "name", direction: "asc" });
   const [drawerService, setDrawerService] = useState<Service | null>(null);
   const [addingService, setAddingService] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchLabels, setBatchLabels] = useState<string[]>([]);
+  const [assigningLabels, setAssigningLabels] = useState(false);
+  const [batchError, setBatchError] = useState("");
+  const selectedServices = services.filter((service) => service.id && selectedIds.has(service.id));
+  const labelSuggestions = [...new Set(services.flatMap((service) => service.labels ?? []))].sort();
+
+  const toggleSelection = (id: string) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+
+      return next;
+    });
+  };
+
+  const assignLabels = async () => {
+    setAssigningLabels(true);
+    setBatchError("");
+    try {
+      await assignServiceLabels(
+        selectedServices.map((service) => service.id!),
+        batchLabels,
+      );
+      setSelectedIds(new Set());
+      setBatchLabels([]);
+    } catch (error) {
+      const detail = isAxiosError<{ error?: string }>(error)
+        ? error.response?.data?.error
+        : undefined;
+
+      setBatchError([t("services.batchLabelError"), detail].filter(Boolean).join(" "));
+    } finally {
+      setAssigningLabels(false);
+    }
+  };
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -179,7 +224,7 @@ export default function Services() {
   };
 
   return (
-    <div className="p-6 max-w-6xl xl:max-w-screen-2xl mx-auto flex flex-col gap-4">
+    <PageContainer className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <h1 className="text-xl font-semibold text-foreground">
           {t("services.title")}
@@ -198,25 +243,94 @@ export default function Services() {
         </div>
       </div>
 
-      <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex items-center gap-3 flex-wrap">
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder={t("services.searchPlaceholder")}
-          className="w-64"
+          className="w-64 max-w-full"
         />
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <span
+            className="w-20 shrink-0 whitespace-nowrap text-right text-sm text-muted-foreground tabular-nums"
+            aria-live="polite"
+          >
+            {t("services.selectedCount", { count: selectedServices.length })}
+          </span>
+          <fieldset disabled={assigningLabels} className="w-72 min-w-0 max-w-full">
+            <legend className="sr-only">{t("services.batchLabelsHint")}</legend>
+            <ServiceLabelInput
+              values={batchLabels}
+              suggestions={labelSuggestions}
+              onChange={setBatchLabels}
+              compact
+            />
+          </fieldset>
+          <Button
+            disabled={assigningLabels || selectedServices.length === 0 || batchLabels.length === 0}
+            onClick={() => void assignLabels()}
+          >
+            {t(assigningLabels ? "services.assigningLabels" : "services.assignLabels")}
+          </Button>
+          <Button
+            variant="outline"
+            disabled={assigningLabels || selectedServices.length === 0}
+            onClick={() => {
+              setSelectedIds(new Set());
+              setBatchError("");
+            }}
+          >
+            {t("services.clearSelection")}
+          </Button>
+        </div>
       </div>
+      {batchError && (
+        <p role="alert" className="text-sm text-destructive">
+          {batchError}
+        </p>
+      )}
 
       {error && !loading && <p className="text-sm text-destructive">{error}</p>}
 
-      <Card className="overflow-hidden p-0">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm min-w-[850px]">
+      <Card className="w-full min-w-0 overflow-hidden p-0">
+        <div className="w-full min-w-0 overflow-x-auto">
+          <table className="w-full table-fixed text-sm min-w-[1100px]">
             <thead>
               <tr className="border-b border-border bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <th className="w-12 px-4 py-2.5">
+                  <Checkbox
+                    aria-label={t("services.selectAllVisible")}
+                    disabled={assigningLabels || visible.length === 0}
+                    checked={
+                      visible.length > 0 &&
+                      visible.every((service) => service.id && selectedIds.has(service.id))
+                    }
+                    ref={(node) => {
+                      if (node)
+                        node.indeterminate =
+                          visible.some((service) => service.id && selectedIds.has(service.id)) &&
+                          !visible.every((service) => service.id && selectedIds.has(service.id));
+                    }}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+
+                      setSelectedIds((previous) => {
+                        const next = new Set(previous);
+
+                        for (const service of visible)
+                          if (service.id) {
+                            if (checked) next.add(service.id);
+                            else next.delete(service.id);
+                          }
+
+                        return next;
+                      });
+                    }}
+                  />
+                </th>
                 <FilterHeader
                   label={t("services.colSource")}
-                  width="w-32"
+                  width="w-48"
                   value={sourceFilter}
                   onChange={setSourceFilter}
                   filterCycle={[
@@ -285,7 +399,7 @@ export default function Services() {
                 />
                 <th className="px-4 py-2.5 font-medium">{t("services.colLabels")}</th>
                 <th
-                  className="px-4 py-2.5 font-medium w-32"
+                  className="px-4 py-2.5 font-medium w-40"
                   aria-label={t("services.colDashboard")}
                 />
               </tr>
@@ -320,21 +434,30 @@ export default function Services() {
                     className={cn(
                       "border-b border-border last:border-b-0 cursor-pointer transition-colors",
                       "hover:bg-primary/5",
+                      service.id && selectedIds.has(service.id) && "bg-primary/5",
                     )}
                   >
+                    <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
+                      <Checkbox
+                        aria-label={t("services.selectService", { name: service.name })}
+                        disabled={assigningLabels || !service.id}
+                        checked={!!service.id && selectedIds.has(service.id)}
+                        onChange={() => service.id && toggleSelection(service.id)}
+                      />
+                    </td>
                     <td className="px-4 py-3">
                       <span
                         title={sourcePresentation.label}
-                        className="inline-flex max-w-48 items-center gap-1.5 px-[6px] py-px rounded text-[0.65rem] bg-warning/10 text-warning"
+                        className="inline-flex max-w-full min-w-0 items-center gap-1.5 px-[6px] py-px rounded text-[0.65rem] bg-warning/10 text-warning"
                       >
                         <span className="shrink-0">{sourcePresentation.icon}</span>
                         <span className="truncate">{sourcePresentation.label}</span>
                       </span>
                     </td>
                     <td className="px-4 py-3 font-medium text-foreground">
-                      <span className="inline-flex items-center gap-2">
+                      <span className="flex items-center gap-2 min-w-0" title={service.name}>
                         <ServiceIcon service={service} size={18} />
-                        {service.name}
+                        <span className="truncate">{service.name}</span>
                       </span>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-secondary-foreground">
@@ -420,8 +543,8 @@ export default function Services() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       {service.onDashboard ? (
-                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                          <Icons.Check size={12} />
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
+                          <Icons.Check size={12} className="shrink-0" />
                           {t("services.onDashboard")}
                         </span>
                       ) : (
@@ -482,6 +605,6 @@ export default function Services() {
           onCancel={() => setAddingService(false)}
         />
       )}
-    </div>
+    </PageContainer>
   );
 }

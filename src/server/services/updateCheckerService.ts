@@ -3,29 +3,74 @@ import { t } from "../i18n/index.js";
 import { DOCKER_LATEST_TAG } from "../lib/constants.js";
 import { logger } from "../lib/logService.js";
 import { TagParser } from "../lib/tagParser.js";
+import { changelogService } from "./changelogService.js";
 import { ConcurrentService } from "./ConcurrentService.js";
 import { containerRuntimeService } from "./containerRuntime/containerRuntimeService.js";
 import { notificationService } from "./notificationService.js";
 import { registryClient } from "./registryClient.js";
 
 type Service = ReturnType<typeof serviceRepository.getServices>[number];
+type UpdateNotice = {
+  name: string;
+  currentVersion: string;
+  latestVersion: string;
+  releaseUrl?: string;
+};
+
+type CollectedCheck = {
+  service: Service;
+  hasUpdate: boolean;
+  currentVersion?: string;
+  latestVersion?: string;
+  releaseUrl?: string;
+};
 
 export class UpdateCheckerService extends ConcurrentService {
   protected readonly concurrencyLimit = 5;
 
-  async checkAllServicesForUpdates(): Promise<void> {
+  async checkAllServicesForUpdates(signal?: AbortSignal): Promise<void> {
     const services = serviceRepository.getServices();
     const containerServices = services.filter((service) =>
       containerRuntimeService.isContainer(service),
     );
 
     const results = await this.mapWithConcurrency(containerServices, (service) =>
-      this.checkServiceForUpdate(service),
+      signal?.aborted ? Promise.resolve(null) : this.checkServiceForUpdate(service, signal),
     );
-    const newUpdates = results.filter(
-      (update): update is { name: string; currentVersion: string; latestVersion: string } =>
-        update !== null,
-    );
+
+    if (signal?.aborted) return;
+
+    // All registry and release-link requests have settled. Compare and publish
+    // synchronously, so no worker writes status while another is still scanning.
+    const newUpdates: UpdateNotice[] = [];
+
+    for (const check of results) {
+      if (!check) continue;
+
+      const { service, hasUpdate, currentVersion, latestVersion, releaseUrl } = check;
+      const current = serviceRepository.getService(service.id!);
+
+      if (
+        !current?.metadata ||
+        !service.metadata ||
+        current.metadata.image !== service.metadata.image ||
+        current.metadata.imageTag !== service.metadata.imageTag ||
+        current.metadata.imageDigest !== service.metadata.imageDigest
+      )
+        continue;
+
+      const previousHasUpdate = current.metadata.hasUpdate;
+
+      serviceRepository.updateServiceMetadata(service.id!, {
+        hasUpdate,
+        ...(latestVersion !== undefined ? { latestVersion } : {}),
+        updateCheckedAt: new Date().toISOString(),
+      });
+
+      if (hasUpdate && !previousHasUpdate && currentVersion && latestVersion) {
+        newUpdates.push({ name: current.name, currentVersion, latestVersion, releaseUrl });
+      }
+    }
 
     if (newUpdates.length === 0) return;
 
@@ -35,8 +80,8 @@ export class UpdateCheckerService extends ConcurrentService {
 
     const body = newUpdates
       .map(
-        ({ name, currentVersion, latestVersion }) =>
-          `• ${t("notifications.updateEntry", { name, currentVersion, latestVersion })}`,
+        ({ name, currentVersion, latestVersion, releaseUrl }) =>
+          `• ${t("notifications.updateEntry", { name, currentVersion, latestVersion })}${releaseUrl ? `\n  ${releaseUrl}` : ""}`,
       )
       .join("\n");
 
@@ -45,7 +90,8 @@ export class UpdateCheckerService extends ConcurrentService {
 
   private async checkServiceForUpdate(
     service: Service,
-  ): Promise<{ name: string; currentVersion: string; latestVersion: string } | null> {
+    signal?: AbortSignal,
+  ): Promise<CollectedCheck | null> {
     const image = service.metadata?.image;
     const imageTag = service.metadata?.imageTag;
 
@@ -63,9 +109,9 @@ export class UpdateCheckerService extends ConcurrentService {
       const parsed = imageTag === DOCKER_LATEST_TAG ? null : TagParser.extractSemVer(imageTag);
 
       if (parsed) {
-        const allTags = await registryClient.getRepositoryTags(ref, parsed.prefix);
+        const allTags = await registryClient.getRepositoryTags(ref, parsed.prefix, signal);
 
-        if (allTags.length === 0) return null; // Can't determine — preserve existing status
+        if (!allTags?.length) return null; // Can't determine — preserve existing status
 
         let highest = parsed;
         let highestTag: string | undefined;
@@ -75,11 +121,7 @@ export class UpdateCheckerService extends ConcurrentService {
 
           if (!candidate) continue;
 
-          if (
-            !TagParser.prefixMatches(candidate.prefix, parsed.prefix) ||
-            candidate.suffix !== parsed.suffix
-          )
-            continue;
+          if (!TagParser.sameFamily(candidate, parsed)) continue;
 
           const cmp = TagParser.compareSemVer(candidate, highest);
 
@@ -89,7 +131,8 @@ export class UpdateCheckerService extends ConcurrentService {
           }
         }
 
-        if (highestTag) {
+        // A more specific spelling of the same version is not an update.
+        if (highestTag && TagParser.compareSemVer(highest, parsed) > 0) {
           hasUpdate = true;
           currentVersion = imageTag;
           latestVersion = highestTag;
@@ -97,7 +140,7 @@ export class UpdateCheckerService extends ConcurrentService {
       } else {
         // Digest comparison for "latest" and non-semver floating tags (e.g. "dev", "stable")
         const localDigest = service.metadata?.imageDigest;
-        const registryDigest = await registryClient.getManifestDigest(ref);
+        const registryDigest = await registryClient.getManifestDigest(ref, signal);
 
         if (!localDigest || !registryDigest) return null;
 
@@ -116,19 +159,24 @@ export class UpdateCheckerService extends ConcurrentService {
       return null;
     }
 
-    const previousHasUpdate = service.metadata?.hasUpdate;
+    let releaseUrl: string | undefined;
 
-    serviceRepository.updateServiceMetadata(service.id!, {
-      hasUpdate,
-      ...(latestVersion !== undefined ? { latestVersion } : {}),
-      updateCheckedAt: new Date().toISOString(),
-    });
-
-    if (hasUpdate && !previousHasUpdate && currentVersion && latestVersion) {
-      return { name: service.name, currentVersion, latestVersion };
+    // Digest-only updates have no release tag to resolve.
+    if (
+      !signal?.aborted &&
+      latestVersion &&
+      !service.metadata?.hasUpdate &&
+      notificationService.configured &&
+      TagParser.extractSemVer(imageTag)
+    ) {
+      try {
+        releaseUrl = await changelogService.fetchReleaseUrl(service, latestVersion, signal);
+      } catch {
+        logger.warn(`Update notification: release lookup failed for "${service.name}"`);
+      }
     }
 
-    return null;
+    return { service, hasUpdate, currentVersion, latestVersion, releaseUrl };
   }
 }
 

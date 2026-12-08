@@ -1,28 +1,24 @@
 name: Documentation
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - docs/**
-      - screenshots/**
-      - src/client/public/logo.svg
-      - .github/workflows/pages.yml
-  pull_request:
-    branches: [master]
-    paths:
-      - docs/**
-      - screenshots/**
-      - src/client/public/logo.svg
-      - .github/workflows/pages.yml
+  workflow_call:
+    inputs:
+      deploy:
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy documentation from master after validation
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   build:
@@ -43,22 +39,28 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: docs
 
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm format:check:docs
+
+      - run: pnpm lint:docs
+
       - run: pnpm check
         working-directory: docs
 
       - run: pnpm build
         working-directory: docs
 
-      - if: github.event_name != 'pull_request'
+      - if: inputs.deploy && github.ref == 'refs/heads/master'
         uses: actions/configure-pages@v6
 
-      - if: github.event_name != 'pull_request'
+      - if: inputs.deploy && github.ref == 'refs/heads/master'
         uses: actions/upload-pages-artifact@v5
         with:
           path: docs/dist
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: inputs.deploy && github.ref == 'refs/heads/master'
     needs: build
     runs-on: ubuntu-latest
     environment:

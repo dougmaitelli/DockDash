@@ -12,6 +12,7 @@
 .flow-dashboard-canvas {
   flex: 1;
   min-height: 0;
+  position: relative;
 }
 
 .flow-service-node {
