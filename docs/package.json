@@ -12,7 +12,7 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@astrojs/starlight": "^0.43.2",
-    "astro": "^7.4.13",
+    "astro": "^7.4.14",
     "cookie": "^2.0.2",
     "sharp": "^0.35.6"
   }
