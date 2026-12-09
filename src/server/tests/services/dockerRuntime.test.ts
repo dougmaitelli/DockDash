@@ -206,6 +206,21 @@ describe("DockerRuntime.getContainersStateMap", () => {
     expect(map.get("app")?.state).toBe("running");
   });
 
+  it("distinguishes a failed inspection from an image without repository digests", async () => {
+    mockDocker.listContainers.mockResolvedValue(CONTAINER_LIST);
+    mockImageObj.inspect
+      .mockRejectedValueOnce(new Error("Docker busy"))
+      .mockResolvedValueOnce({ RepoDigests: [] });
+    const svc = new DockerRuntime();
+
+    expect(
+      (await svc.getContainersStateMap(mockDocker as never)).get("my-app")?.imageDigest,
+    ).toBeNull();
+    expect(
+      (await svc.getContainersStateMap(mockDocker as never)).get("my-app")?.imageDigest,
+    ).toBeUndefined();
+  });
+
   it("includes the image digest when available", async () => {
     mockDocker.listContainers.mockResolvedValue(CONTAINER_LIST);
 

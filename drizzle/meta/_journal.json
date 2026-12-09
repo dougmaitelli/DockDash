@@ -85,6 +85,13 @@
       "when": 1788240375236,
       "tag": "0011_fearless_riptide",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796728310739,
+      "tag": "0012_invalidate_legacy_update_checks",
+      "breakpoints": true
     }
   ]
 }

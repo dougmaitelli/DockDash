@@ -26,7 +26,8 @@ export type ContainerStateMap = Map<
     state: string;
     image?: string;
     imageTag?: string;
-    imageDigest: string | undefined;
+    // null means inspection failed; undefined is a confirmed absence of a repository digest.
+    imageDigest: string | undefined | null;
   }
 >;
 
@@ -145,7 +146,7 @@ export class DockerRuntime implements ContainerRuntime {
       const networks = inspect.NetworkSettings?.Networks || {};
       const networkNames = Object.keys(networks);
       const { image, tag: imageTag } = this.parseImage(inspect.Config?.Image || container.Image);
-      const imageDigest = await this.fetchImageDigest(docker, inspect.Image);
+      const imageDigest = (await this.fetchImageDigest(docker, inspect.Image)) ?? undefined;
 
       yield {
         id: `docker-${uuidv4()}`,
@@ -179,7 +180,7 @@ export class DockerRuntime implements ContainerRuntime {
   async getContainersStateMap(docker: Docker): Promise<ContainerStateMap> {
     const containers = await docker.listContainers({ all: true });
 
-    const digestByImageId = new Map<string, string | undefined>();
+    const digestByImageId = new Map<string, string | undefined | null>();
 
     for (const c of containers) {
       if (!digestByImageId.has(c.ImageID)) {
@@ -218,14 +219,17 @@ export class DockerRuntime implements ContainerRuntime {
     return map;
   }
 
-  private async fetchImageDigest(docker: Docker, imageId: string): Promise<string | undefined> {
+  private async fetchImageDigest(
+    docker: Docker,
+    imageId: string,
+  ): Promise<string | undefined | null> {
     try {
       const imageInfo = await docker.getImage(imageId).inspect();
       const repoDigests: string[] = imageInfo.RepoDigests ?? [];
 
       return repoDigests[0]?.split("@")[1] ?? undefined;
     } catch {
-      return undefined;
+      return null;
     }
   }
 

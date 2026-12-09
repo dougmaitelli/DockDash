@@ -131,6 +131,8 @@ docker compose up -d --build
 
 The UI is available at `http://localhost:3001`.
 
+**Optional:** [Enable Compose tag updates](docs/concepts/update-monitoring.md#apply-an-update-to-a-compose-file) to write a detected image tag to your Compose file from the UI. DockDash does not pull the image or redeploy the stack.
+
 ## Security
 
 DockDash is a powerful tool: it can exec into containers, read/write their filesystems, and start/stop them. **Treat the UI as equivalent to root access on your Docker host** and protect it accordingly.

@@ -112,6 +112,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - run: sudo apt-get update && sudo apt-get install -y attr acl
       - run: pnpm test
       - run: pnpm build
 

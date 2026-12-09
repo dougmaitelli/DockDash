@@ -1,12 +1,6 @@
-// Development-only mock entry point — not included in production builds.
-// Sets up an in-memory database and mock Docker service before starting the server.
-import { logger } from "./lib/logService.js";
-import { overrideDockerRuntime } from "./services/containerRuntime/dockerRuntime.js";
-import { setupMockDatabase } from "./services/mock/mockDatabaseService.js";
-import { mockDockerRuntime } from "./services/mock/mockDockerRuntime.js";
+// The database is opened and migrated at module evaluation time. Set the mock
+// path before loading any server modules, even when DB_PATH or .env names a real file.
+process.env.DB_PATH = ":memory:";
+await import("./mockServer.js");
 
-setupMockDatabase();
-overrideDockerRuntime(mockDockerRuntime);
-logger.info("Mock mode enabled — in-memory database seeded, MockDockerRuntime active");
-
-await import("./index.js");
+export {};

@@ -55,6 +55,14 @@ export const serviceResponseSchema = z
   })
   .strip() satisfies z.ZodType<Service>;
 
+export const composePinSchema = z.object({
+  file: z.string(),
+  target: z.string(),
+  applied: z.boolean(),
+  revision: z.string(),
+});
+export type ComposePin = z.infer<typeof composePinSchema>;
+
 export const servicePositionResponseSchema = z
   .object({
     serviceId: z.string(),
@@ -238,6 +246,7 @@ export const dashboardConfigResponseSchema = z
     cpuSpikeThreshold: z.number(),
     memorySpikeThreshold: z.number(),
     spikeDurationThreshold: z.number(),
+    composeRoot: z.string().nullable().default(null),
     fileExplorerEnabled: z.boolean(),
     terminalEnabled: z.boolean(),
   })

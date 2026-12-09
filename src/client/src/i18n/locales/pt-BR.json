@@ -146,6 +146,14 @@
     "notificationsTestSent": "Enviado!",
     "notificationsTestFailed": "Falhou"
   },
+  "composePin": {
+    "apply": "Atualizar",
+    "filePolicy": "Arquivo não salvo: não foi possível preservar as permissões ou os atributos estendidos. Use sua ferramenta de implantação para atualizá-lo.",
+    "retry": "Consulta ao Compose indisponível. Tentar novamente",
+    "saved": "Versão fixada no Compose · reimplante para aplicar",
+    "failed": "Atualização não salva. Verifique o arquivo Compose e as permissões de escrita.",
+    "hint": "Fixar {{target}} em {{file}} sem reimplantar"
+  },
   "drawer": {
     "tabs": {
       "details": "Detalhes",

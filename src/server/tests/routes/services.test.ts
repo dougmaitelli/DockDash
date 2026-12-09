@@ -286,6 +286,17 @@ describe("GET /api/services/:id", () => {
 describe("POST /api/services", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it.each([{ hasUpdate: true }, { latestVersion: "2.0" }, { updateCheckedAt: "now" }])(
+    "rejects client-owned update evidence %j before saving",
+    async (metadata) => {
+      await request(app)
+        .post("/api/services")
+        .send({ name: "web", host: "localhost", source: ServiceSource.DOCKER, metadata })
+        .expect(400);
+      expect(mockSvcRepo.saveService).not.toHaveBeenCalled();
+    },
+  );
+
   it("returns 201 with valid body { name, host }", async () => {
     const saved = makeService({ name: "New Service", host: "10.0.0.1" });
 

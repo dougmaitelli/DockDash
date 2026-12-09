@@ -63,7 +63,7 @@ export class UpdateCheckerService extends ConcurrentService {
 
       serviceRepository.updateServiceMetadata(service.id!, {
         hasUpdate,
-        ...(latestVersion !== undefined ? { latestVersion } : {}),
+        latestVersion,
         updateCheckedAt: new Date().toISOString(),
       });
 

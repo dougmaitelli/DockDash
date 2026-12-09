@@ -303,7 +303,42 @@ describe("HealthCheckService — Docker service checks", () => {
     expect(mockDb.updateServiceStatus).toHaveBeenCalledWith("svc-docker", ServiceStatus.UNKNOWN);
   });
 
-  it("clears hasUpdate flag when the running image tag matches the latest version", async () => {
+  it("keeps the digest of an unchanged container across a failed inspection, but not after recreation", async () => {
+    mockDb.getService.mockReturnValue(
+      makeDockerSvc("running", {
+        containerId: "c1",
+        image: "nginx",
+        imageDigest: "digest",
+        hasUpdate: true,
+      }),
+    );
+    const poll = async (id: string, digest: string | null | undefined) => {
+      mockDockerService.getContainersStateMap.mockResolvedValue(
+        new Map([
+          [
+            "nginx",
+            {
+              containerId: id,
+              state: "running",
+              image: "nginx",
+              imageTag: "1.25",
+              imageDigest: digest,
+            },
+          ],
+        ]),
+      );
+      await healthCheckService.checkSingleService("svc-docker");
+
+      return mockDb.updateServiceMetadata.mock.lastCall?.[1];
+    };
+
+    expect(await poll("c1", null)).not.toHaveProperty("imageDigest");
+    expect(await poll("c1", "digest")).toHaveProperty("imageDigest", "digest");
+    expect(await poll("c1", undefined)).toHaveProperty("imageDigest", undefined);
+    expect(await poll("c2", null)).toHaveProperty("imageDigest", undefined);
+  });
+
+  it("passes the observed image identity to the repository after a redeploy", async () => {
     const svc = {
       ...makeDockerSvc("running"),
       metadata: {
@@ -329,7 +364,7 @@ describe("HealthCheckService — Docker service checks", () => {
 
     expect(mockDb.updateServiceMetadata).toHaveBeenCalledWith(
       "svc-docker",
-      expect.objectContaining({ hasUpdate: false }),
+      expect.objectContaining({ containerId: "c1", imageTag: "1.26", imageDigest: undefined }),
     );
   });
 });

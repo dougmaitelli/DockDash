@@ -285,6 +285,31 @@ describe("updateServiceMetadata", () => {
     expect(result.metadata?.latestVersion).toBe("v2.0");
   });
 
+  it.each([
+    { image: "worker" },
+    { imageTag: "1.1" },
+    { imageDigest: "new" },
+    { imageTag: undefined },
+  ])("invalidates a registry result on identity change %j", (patch) => {
+    const identity = { image: "web", imageTag: "1.0", imageDigest: "old" };
+    const svc = svcRepo.saveService({ name: "web", host: "h", metadata: identity });
+    const checked = {
+      hasUpdate: true,
+      latestVersion: "2.0",
+      updateCheckedAt: "2026-08-01T00:00:00Z",
+    };
+
+    svcRepo.updateServiceMetadata(svc.id!, checked);
+    svcRepo.updateServiceMetadata(svc.id!, { ...identity, containerId: "new-container" });
+    expect(svcRepo.getService(svc.id!)?.metadata).toMatchObject(checked);
+    svcRepo.updateServiceMetadata(svc.id!, patch);
+    const metadata = svcRepo.getService(svc.id!)?.metadata;
+
+    expect(metadata?.hasUpdate).toBe(false);
+    expect(metadata).not.toHaveProperty("latestVersion");
+    expect(metadata).not.toHaveProperty("updateCheckedAt");
+  });
+
   it("is a no-op for a non-existent service", () => {
     expect(() => svcRepo.updateServiceMetadata("nonexistent", { hasUpdate: true })).not.toThrow();
   });
@@ -613,8 +638,10 @@ describe("getServiceStatuses", () => {
       host: "h",
       ports: [],
       source: ServiceSource.DOCKER,
-      metadata: { imageTag: "v1.0", hasUpdate: true, latestVersion: "v2.0" },
+      metadata: { imageTag: "v1.0" },
     });
+
+    svcRepo.updateServiceMetadata(svc.id!, { hasUpdate: true, latestVersion: "v2.0" });
 
     svcRepo.updateServiceStatus(svc.id!, ServiceStatus.UP);
 
@@ -628,7 +655,7 @@ describe("getServiceStatuses", () => {
   });
 
   it("projects only status-relevant metadata", () => {
-    svcRepo.saveService({
+    const svc = svcRepo.saveService({
       name: "s",
       host: "h",
       ports: [],
@@ -636,10 +663,10 @@ describe("getServiceStatuses", () => {
       metadata: {
         containerId: "container-id",
         imageTag: "v1",
-        hasUpdate: false,
-        latestVersion: "v1",
       },
     });
+
+    svcRepo.updateServiceMetadata(svc.id!, { hasUpdate: false, latestVersion: "v1" });
 
     const [status] = svcRepo.getServiceStatuses();
 

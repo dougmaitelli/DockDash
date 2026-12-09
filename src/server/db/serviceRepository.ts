@@ -133,10 +133,23 @@ export class ServiceRepository {
 
     if (!service) return;
 
+    const metadata = { ...service.metadata, ...patch };
+
+    // Compare against the current row, not the health job's pre-inspection snapshot.
+    if (
+      metadata.image !== service.metadata?.image ||
+      metadata.imageTag !== service.metadata?.imageTag ||
+      metadata.imageDigest !== service.metadata?.imageDigest
+    ) {
+      metadata.hasUpdate = false;
+      delete metadata.latestVersion;
+      delete metadata.updateCheckedAt;
+    }
+
     orm
       .update(services)
       .set({
-        metadata: { ...(service.metadata ?? {}), ...patch },
+        metadata,
         updatedAt: new Date().toISOString(),
       })
       .where(eq(services.id, id))

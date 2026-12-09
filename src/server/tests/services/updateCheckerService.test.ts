@@ -191,7 +191,11 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
 
       expect(mockDb.updateServiceMetadata).toHaveBeenCalledWith(
         "svc-1",
-        expect.objectContaining({ hasUpdate: true, latestVersion: "1.27" }),
+        expect.objectContaining({
+          hasUpdate: true,
+          latestVersion: "1.27",
+          updateCheckedAt: expect.any(String),
+        }),
       );
     });
 

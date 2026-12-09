@@ -2,6 +2,9 @@
 // same Vite output. None of these overrides or reset routes ship in the app.
 import type Docker from "dockerode";
 import { MemoryStore, type Options } from "express-rate-limit";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { mock } from "node:test";
 
@@ -27,7 +30,11 @@ import {
 } from "../src/server/services/containerRuntime/dockerRuntime.js";
 import { kubernetesRuntime } from "../src/server/services/containerRuntime/kubernetesRuntime.js";
 import { healthCheckService } from "../src/server/services/healthCheckService.js";
-import { MockDockerRuntime } from "../src/server/services/mock/mockDockerRuntime.js";
+import {
+  MOCK_CONTAINER_IDS,
+  MOCK_CONTAINERS,
+  MockDockerRuntime,
+} from "../src/server/services/mock/mockDockerRuntime.js";
 import { networkScanner } from "../src/server/services/networkScanner.js";
 import { terminalService } from "../src/server/services/terminalService.js";
 import { tlsCertificateService } from "../src/server/services/tlsCertificateService.js";
@@ -43,7 +50,14 @@ export const NOW = new Date("2026-08-16T12:00:00.000Z");
 mock.timers.enable({ apis: ["Date"], now: NOW });
 const data = dashboardDataResponseSchema.parse(DASHBOARD);
 const hostId = DockerRuntime.hostId("unix:///var/run/docker.sock");
+const stackRoot = mkdtempSync(join(realpathSync(tmpdir()), "dockdash-e2e-stacks-"));
+const stackFile = join(stackRoot, "compose.yaml");
+const composeContainer = MOCK_CONTAINERS.find(({ name }) => name === "traefik")!;
+
+process.once("exit", () => rmSync(stackRoot, { recursive: true, force: true }));
 let scenario = "default";
+
+mock.getter(config, "composeRoot", () => (scenario === "compose-update" ? stackRoot : null));
 const rateLimitStores = new Set<MemoryStore>();
 const initRateLimit = MemoryStore.prototype.init;
 
@@ -64,6 +78,12 @@ function reset(nextScenario = "default") {
 
   if (scenario === "empty") return;
 
+  if (scenario === "compose-update")
+    writeFileSync(
+      stackFile,
+      `services:\n  ${composeContainer.name}:\n    image: ${composeContainer.image}:${composeContainer.imageTag}\n`,
+    );
+
   sqlite.transaction(() => {
     for (const [index, service] of data.services.entries()) {
       orm
@@ -72,7 +92,15 @@ function reset(nextScenario = "default") {
           ...service,
           metadata:
             service.source === ServiceSource.DOCKER
-              ? { ...service.metadata, dockerHostId: hostId }
+              ? {
+                  ...service.metadata,
+                  dockerHostId: hostId,
+                  ...(scenario === "compose-update" &&
+                    service.name === composeContainer.name && {
+                      containerId: MOCK_CONTAINER_IDS.get(composeContainer.name),
+                      imageTag: composeContainer.imageTag,
+                    }),
+                }
               : service.metadata,
           status: index === 3 ? ServiceStatus.DOWN : service.status,
         })
@@ -183,7 +211,7 @@ mock.method(tlsCertificateService, "getForService", async (id: string) => {
   return certificate ? tlsCertificateResponseSchema.parse(certificate) : null;
 });
 mock.method(networkScanner, "scanNetworkStream", async function* () {});
-const testRuntime = new TestRuntime();
+const testRuntime = new TestRuntime(stackFile);
 
 overrideDockerRuntime(testRuntime);
 // Enable the UI after the real Kubernetes runtime initialized disabled, so no

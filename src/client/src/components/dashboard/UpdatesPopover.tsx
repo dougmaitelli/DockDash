@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { Service } from "@shared";
 
+import { ComposeUpdate } from "@/components/ComposeUpdate";
 import { Icons } from "@/components/Icons";
 
 interface UpdatesPopoverProps {
@@ -47,16 +48,16 @@ export function UpdatesPopover({ services, onSelect }: UpdatesPopoverProps) {
           </div>
           <ul className="py-1 max-h-72 overflow-y-auto">
             {services.map((s) => (
-              <li key={s.id}>
+              <li key={s.id} className="flex items-center gap-2 px-3 py-2">
                 <button
-                  className="w-full flex items-center justify-between gap-4 px-3 py-2 text-left hover:bg-primary/5 transition-colors"
+                  className="flex min-w-0 flex-1 items-center justify-between gap-4 text-left hover:bg-primary/5 transition-colors"
                   onClick={() => {
                     onSelect(s);
                     setOpen(false);
                   }}
                 >
                   <span className="text-sm font-medium text-foreground truncate">{s.name}</span>
-                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0">
+                  <span className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground shrink-0">
                     <span className="font-mono">{s.metadata?.imageTag ?? "—"}</span>
                     <Icons.ArrowRight size={11} />
                     <span className="font-mono text-warning">
@@ -64,6 +65,7 @@ export function UpdatesPopover({ services, onSelect }: UpdatesPopoverProps) {
                     </span>
                   </span>
                 </button>
+                <ComposeUpdate service={s} />
               </li>
             ))}
           </ul>

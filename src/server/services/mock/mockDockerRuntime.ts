@@ -111,28 +111,62 @@ function varyCpu(base: number): number {
   return Math.max(0, Math.min(100, Math.round((target + noise) * 10) / 10));
 }
 
-// Stub Docker client — info() returns plausible data; everything else rejects
-const stubDockerClient = new Proxy({} as Docker, {
-  get(_target, prop: string) {
-    if (prop === "info") {
-      return () =>
-        Promise.resolve({
-          Containers: MOCK_CONTAINERS.length,
-          ContainersRunning: MOCK_CONTAINERS.length,
-          ContainersPaused: 0,
-          ContainersStopped: 0,
-          ServerVersion: "27.0.0-mock",
-        });
-    }
+// Dockerode's getContainer/getImage return handles synchronously. Only inspect() is async.
+function createStubDockerClient(composeFile?: string): Docker {
+  return new Proxy({} as Docker, {
+    get(_target, prop: string) {
+      if (prop === "info") {
+        return () =>
+          Promise.resolve({
+            Containers: MOCK_CONTAINERS.length,
+            ContainersRunning: MOCK_CONTAINERS.length,
+            ContainersPaused: 0,
+            ContainersStopped: 0,
+            ServerVersion: "27.0.0-mock",
+          });
+      }
 
-    return () => Promise.reject(new Error(`Docker.${prop}() not available in mock mode`));
-  },
-});
+      if (prop === "getContainer")
+        return (id: string) => stubContainer(id, composeFile, findContainer(id));
+
+      if (prop === "getImage") return () => ({ inspect: async () => ({ Config: { Labels: {} } }) });
+
+      return () => {
+        throw new Error(`Docker.${String(prop)}() not available in mock mode`);
+      };
+    },
+  });
+}
+
+function findContainer(id?: string): MockContainerDef | undefined {
+  return MOCK_CONTAINERS.find((c) => MOCK_CONTAINER_IDS.get(c.name) === id);
+}
 
 // Proxy-stub for Docker.Container — stores the service ID so getContainerStats
 // can look up the per-container CPU/memory profile.
-function stubContainer(serviceId: string): Docker.Container {
-  const target = { _mockServiceId: serviceId };
+function stubContainer(
+  serviceId: string,
+  composeFile?: string,
+  def?: MockContainerDef,
+): Docker.Container {
+  const target = {
+    _mockServiceId: serviceId,
+    ...(def && {
+      inspect: async () => ({
+        Image: `${def.image}:${def.imageTag}`,
+        Config: {
+          Image: `${def.image}:${def.imageTag}`,
+          Labels: composeFile
+            ? {
+                "com.docker.compose.project": "dockdash-demo",
+                "com.docker.compose.service": def.name,
+                "com.docker.compose.project.config_files": composeFile,
+              }
+            : {},
+        },
+      }),
+    }),
+  };
 
   return new Proxy(target, {
     get(obj, prop: string | symbol) {
@@ -162,20 +196,33 @@ const MOCK_LOG_LINES = [
 // ---------------------------------------------------------------------------
 
 export class MockDockerRuntime extends DockerRuntime {
+  constructor(private readonly composeFile?: string) {
+    super();
+  }
+
   override resolveHost(dockerHostId: string): string | undefined {
     return dockerHostId === MOCK_HOST_ID ? MOCK_HOST : undefined;
   }
 
   override getContainer(service: Service): Docker.Container {
-    return stubContainer(service.id!);
+    const def = findContainer(service.metadata?.containerId);
+
+    return stubContainer(service.id!, this.composeFile, def);
   }
 
   override createDockerClientForHost(_host: string): Docker {
-    return stubDockerClient;
+    return createStubDockerClient(this.composeFile);
   }
 
   override createDockerClients(): { id: string; name: string; host: string; docker: Docker }[] {
-    return [{ id: MOCK_HOST_ID, name: "Local", host: MOCK_HOST, docker: stubDockerClient }];
+    return [
+      {
+        id: MOCK_HOST_ID,
+        name: "Local",
+        host: MOCK_HOST,
+        docker: this.createDockerClientForHost(MOCK_HOST),
+      },
+    ];
   }
 
   override async *scanDockerContainers(
@@ -277,5 +324,3 @@ export class MockDockerRuntime extends DockerRuntime {
     return stream as NodeJS.ReadableStream & { destroy: () => void };
   }
 }
-
-export const mockDockerRuntime = new MockDockerRuntime();

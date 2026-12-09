@@ -32,14 +32,15 @@ See the [authentication guide](./authentication/) for the complete OIDC settings
 
 ## Discovery
 
-| Variable                | Default                            | Description                                                   |
-| ----------------------- | ---------------------------------- | ------------------------------------------------------------- |
-| `DOCKER_HOSTS`          | Local Docker socket when available | Comma-separated Docker endpoints, optionally named            |
-| `KUBERNETES_ENABLED`    | `false`                            | Enables Kubernetes discovery and container operations         |
-| `KUBERNETES_KUBECONFIG` | In-cluster or default kubeconfig   | Optional path to a mounted kubeconfig                         |
-| `KUBERNETES_CONTEXTS`   | Current context                    | Comma-separated kubeconfig contexts                           |
-| `KUBERNETES_NAMESPACES` | `default`                          | Comma-separated namespaces scanned for regular pod containers |
-| `NETWORK_CIDRS`         | `192.168.0.0/24`                   | Comma-separated CIDR ranges available to the network scanner  |
+| Variable                | Default                            | Description                                                     |
+| ----------------------- | ---------------------------------- | --------------------------------------------------------------- |
+| `DOCKER_HOSTS`          | Local Docker socket when available | Comma-separated Docker endpoints, optionally named              |
+| `COMPOSE_STACKS_PATH`   | Unset (disabled)                   | Local stacks directory for writing detected Compose tag updates |
+| `KUBERNETES_ENABLED`    | `false`                            | Enables Kubernetes discovery and container operations           |
+| `KUBERNETES_KUBECONFIG` | In-cluster or default kubeconfig   | Optional path to a mounted kubeconfig                           |
+| `KUBERNETES_CONTEXTS`   | Current context                    | Comma-separated kubeconfig contexts                             |
+| `KUBERNETES_NAMESPACES` | `default`                          | Comma-separated namespaces scanned for regular pod containers   |
+| `NETWORK_CIDRS`         | `192.168.0.0/24`                   | Comma-separated CIDR ranges available to the network scanner    |
 
 ### Local Docker socket
 
@@ -51,6 +52,8 @@ volumes:
 ```
 
 The Docker socket grants privileged control over the host. If DockDash does not need container start, stop, terminal, or file operations, consider using a restricted Docker socket proxy as described in the [security guide](../security/).
+
+For [Compose tag updates](../concepts/update-monitoring/#apply-an-update-to-a-compose-file), mount the stacks directory read-write at the same absolute path on the host and inside DockDash. Saving a tag does not redeploy the stack.
 
 ### Remote Docker hosts
 

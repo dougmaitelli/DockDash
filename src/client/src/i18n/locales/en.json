@@ -146,6 +146,14 @@
     "notificationsTestSent": "Sent!",
     "notificationsTestFailed": "Failed"
   },
+  "composePin": {
+    "apply": "Update",
+    "filePolicy": "Not saved: file permissions or extended attributes could not be preserved. Update this file with your deployment tooling.",
+    "retry": "Compose lookup unavailable. Retry lookup",
+    "saved": "Pinned in Compose · redeploy to apply",
+    "failed": "Update not saved. Check the Compose file and write permissions.",
+    "hint": "Pin {{target}} in {{file}} without redeploying"
+  },
   "drawer": {
     "tabs": {
       "details": "Details",
