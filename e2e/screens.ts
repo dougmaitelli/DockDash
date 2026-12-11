@@ -6,8 +6,8 @@ import { expect } from "./fixtures.js";
 export async function openDashboard(page: Page) {
   await page.goto("/");
   await expect(page.locator("[data-service-id]")).toHaveCount(6);
-  await page.getByRole("button", { name: "Fit to screen" }).click();
-  await expect(page.locator("[data-link-id]")).toHaveCount(5);
+  await page.getByRole("button", { name: "Fit View" }).click();
+  await expect(page.locator(".react-flow__edge")).toHaveCount(5);
 }
 
 export async function openService(page: Page, id: string = IDS.traefik) {
