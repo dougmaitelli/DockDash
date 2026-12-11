@@ -204,9 +204,11 @@ class ComposeFileService {
         const fd = await fs.open(temp, "wx", 0o600);
 
         try {
+          const tempStat = await fd.stat({ bigint: true });
+
           await Promise.all([
             requirePlainFilePolicy(file, stat.mode),
-            requirePlainFilePolicy(temp, (await fd.stat({ bigint: true })).mode),
+            requirePlainFilePolicy(temp, tempStat.mode),
           ]);
           await fd.writeFile(next);
           await fd.chown(Number(stat.uid), Number(stat.gid));

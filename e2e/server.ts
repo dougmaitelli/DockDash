@@ -49,6 +49,17 @@ import {
 export const NOW = new Date("2026-08-16T12:00:00.000Z");
 mock.timers.enable({ apis: ["Date"], now: NOW });
 const data = dashboardDataResponseSchema.parse(DASHBOARD);
+// Runtime scans report container metadata before the update checker enriches stored services.
+const scanServices = data.services.map((service) => {
+  const {
+    hasUpdate: _hasUpdate,
+    latestVersion: _latestVersion,
+    updateCheckedAt: _updateCheckedAt,
+    ...metadata
+  } = service.metadata ?? {};
+
+  return { ...service, metadata };
+});
 const hostId = DockerRuntime.hostId("unix:///var/run/docker.sock");
 const stackRoot = mkdtempSync(join(realpathSync(tmpdir()), "dockdash-e2e-stacks-"));
 const stackFile = join(stackRoot, "compose.yaml");
@@ -146,7 +157,7 @@ class TestRuntime extends MockDockerRuntime {
   override async *scanDockerContainers(_docker: Docker, _host: string): AsyncGenerator<Service> {
     if (scenario === "scan-empty") return;
 
-    for (const service of data.services.filter((item) => item.source === ServiceSource.DOCKER))
+    for (const service of scanServices.filter((item) => item.source === ServiceSource.DOCKER))
       yield { ...service, metadata: { ...service.metadata, dockerHostId: hostId } };
 
     yield {
@@ -226,7 +237,7 @@ mock.method(kubernetesRuntime, "health", async () => [
 mock.method(kubernetesRuntime, "scan", async function* () {
   if (scenario === "scan-empty") return;
 
-  const kubernetesServices = data.services.filter(
+  const kubernetesServices = scanServices.filter(
     (item) => item.source === ServiceSource.KUBERNETES,
   );
 
