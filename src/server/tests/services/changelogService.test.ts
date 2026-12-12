@@ -7,6 +7,7 @@ import { ServiceSource, ServiceStatus } from "@shared";
 // ── Mocks ──
 
 const mockAxios = vi.hoisted(() => ({
+  head: vi.fn(),
   get: vi.fn(),
   isAxiosError: vi.fn().mockReturnValue(false),
 }));
@@ -142,9 +143,75 @@ describe("ChangelogService", () => {
       expect(result.release?.version).toBe("v1.0.0");
     });
 
+    it.each([
+      ["wyrm-server", "0.38.0", "0.43.1"],
+      ["wyrm-ui", "0.38.0-rc1", "0.43.0-rc1"],
+    ])("uses linked repository notes for %s", async (pkg, imageTag, latestVersion) => {
+      const svc = makeService();
+
+      Object.assign(svc.metadata!, {
+        image: `ghcr.io/wyrmrss/${pkg}`,
+        imageTag,
+        latestVersion,
+        hasUpdate: true,
+      });
+      mockDockerClient.getImage.mockReturnValue({
+        inspect: vi.fn().mockResolvedValue({
+          Config: {
+            Labels:
+              pkg === "wyrm-ui"
+                ? {
+                    "org.opencontainers.image.source":
+                      "https://github.com/nginx/docker-nginx-unprivileged",
+                  }
+                : {},
+          },
+        }),
+      });
+      mockAxios.head.mockResolvedValueOnce({
+        headers: { location: `https://github.com/wyrmrss/WyrmRSS/pkgs/container/${pkg}` },
+      });
+      mockAxios.get.mockResolvedValueOnce({
+        data: ["v0.43.1", "v0.43.0", "v0.43.0-rc1"].map(mockGithubRelease),
+      });
+
+      await expect(changelogService.fetchChangelog(svc)).resolves.toMatchObject({
+        available: true,
+        release: { version: `v${latestVersion}` },
+      });
+      expect(mockAxios.head).toHaveBeenCalledWith(
+        `https://github.com/users/wyrmrss/packages/container/package/${pkg}`,
+        expect.objectContaining({ maxRedirects: 0 }),
+      );
+      expect(mockAxios.get).toHaveBeenCalledWith(
+        "https://api.github.com/repos/wyrmrss/WyrmRSS/releases",
+        expect.any(Object),
+      );
+    });
+
+    it("keeps the OCI source when a GHCR package isn't publicly linked", async () => {
+      const svc = makeService();
+
+      svc.metadata!.image = "ghcr.io/owner/component";
+      mockAxios.head.mockRejectedValueOnce(new Error("not found"));
+      mockDockerClient.getImage.mockReturnValue({
+        inspect: vi.fn().mockResolvedValue({
+          Config: { Labels: { "org.opencontainers.image.source": "https://github.com/owner/app" } },
+        }),
+      });
+      mockAxios.get.mockResolvedValueOnce({ data: mockGithubRelease("v1.0.0") });
+
+      await changelogService.fetchReleaseUrl(svc, "v1.0.0");
+      expect(mockAxios.get).toHaveBeenCalledWith(
+        "https://api.github.com/repos/owner/app/releases/tags/v1.0.0",
+        expect.any(Object),
+      );
+    });
+
     it("resolves from a GHCR image name when no OCI label is present", async () => {
       const svc = makeService({ metadata: { image: "ghcr.io/owner/my-app", imageTag: "v1.0.0" } });
 
+      mockAxios.head.mockResolvedValueOnce({ headers: { location: "https://github.com/login" } });
       mockAxios.get.mockResolvedValueOnce({ data: mockGithubRelease("v1.0.0") });
 
       const result = await changelogService.fetchChangelog(svc);

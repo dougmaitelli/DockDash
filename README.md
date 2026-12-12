@@ -46,7 +46,7 @@ This makes version pinning the expected workflow rather than an obstacle. You de
 ## Features
 
 - **Semantic-version-aware updates** — compares a pinned image tag with compatible registry tags and reports the actual version transition
-- **Changelogs for available versions** — resolves the source repository and displays the matching GitHub release notes before you upgrade
+- **Changelogs for available versions** — displays matching GitHub release notes before you upgrade. For public GHCR images, DockDash uses the package’s linked repository first, then falls back to the image’s source label or name.
 - **Digest fallback for floating tags** — still detects changes to `latest`, `stable`, `dev`, and other non-version tags
 - **Update notifications** — sends current-to-latest version details through any notification platform supported by Apprise
 - **Multi-host Docker discovery** — scans one or more optionally named local or remote Docker daemons and imports containers and their exposed ports as services

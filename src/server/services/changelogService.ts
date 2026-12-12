@@ -25,8 +25,56 @@ export class ChangelogService {
     return config.githubToken ? { Authorization: `Bearer ${config.githubToken}` } : {};
   }
 
+  private async linkedGhcrRepo(
+    owner: string,
+    packageName: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    // Public package pages redirect to /owner/repo/pkgs/container/name when linked.
+    // The /users/ route also resolves organization-owned packages. No token is needed.
+    const url = `https://github.com/users/${owner}/packages/container/package/${encodeURIComponent(packageName)}`;
+
+    try {
+      const { headers } = await axios.head(url, {
+        signal,
+        timeout: REQUEST_TIMEOUT,
+        maxRedirects: 0,
+        validateStatus: (status) => status >= 300 && status < 400,
+      });
+
+      if (typeof headers.location !== "string") return;
+
+      const target = new URL(headers.location, url);
+      const match = /^\/([\w-]+)\/([\w.-]+)\/pkgs\/container\/([^/]+)$/.exec(target.pathname);
+
+      if (
+        target.origin === "https://github.com" &&
+        match &&
+        match[1].toLowerCase() === owner.toLowerCase() &&
+        decodeURIComponent(match[3]) === packageName
+      ) {
+        return `${match[1]}/${match[2]}`;
+      }
+    } catch {
+      // Private, unlinked or unreachable package: retain local source-label and name resolution.
+    }
+  }
+
   private async resolveGithubRepo(service: Service, signal?: AbortSignal): Promise<string | null> {
-    // 1. Try OCI label from running container
+    const rawImage = service.metadata?.image;
+    const ghcr = rawImage && /^ghcr\.io\/([\w-]+)\/([\w./-]+)$/.exec(rawImage);
+
+    // A package's linked repository identifies the built image; OCI labels can be
+    // inherited unchanged from a base image and point to an unrelated project.
+    if (ghcr) {
+      const repo = await this.linkedGhcrRepo(ghcr[1], ghcr[2], signal);
+
+      if (signal?.aborted) return null;
+
+      if (repo) return repo;
+    }
+
+    // Try OCI label from running container
     const dockerHostId = service.metadata?.dockerHostId;
     const resolvedHost = dockerHostId ? dockerRuntime.resolveHost(dockerHostId) : undefined;
     const containerId = service.metadata?.containerId;
@@ -71,9 +119,6 @@ export class ChangelogService {
         );
       }
     }
-
-    // 2. GHCR: ghcr.io/owner/repo
-    const rawImage = service.metadata?.image;
 
     if (!rawImage) return null;
 
@@ -196,9 +241,8 @@ export class ChangelogService {
 
     let complete = false;
 
-    const releases: ChangelogRelease[] = [];
-    const seenVersions = new Set<string>();
-    const targetTags = this.releaseTagCandidates(latestTag);
+    const releases = new Map<string, ChangelogRelease>();
+    const targetTags = [...this.releaseTagCandidates(latestTag)];
 
     // GitHub returns releases newest first. Continue until a page is not full so ranges
     // spanning more than one API page still include every intervening release.
@@ -226,16 +270,20 @@ export class ChangelogService {
 
           const comparison = TagParser.compareSemVer(parsed, latest);
 
-          if (comparison > 0 || (comparison === 0 && !targetTags.has(tag))) continue;
+          if (comparison > 0) continue;
 
-          // A repository can publish multiple variants for one numeric version. Prefer the
-          // first one returned by GitHub and show each version only once.
+          // Show one release per numeric version. At the target, prefer its exact
+          // tag (or v-variant) over a fallback even if GitHub lists the fallback first.
           const versionKey = parsed.parts.join(".");
+          const previous = releases.get(versionKey);
 
-          if (seenVersions.has(versionKey)) continue;
+          if (comparison === 0) {
+            const rank = targetTags.indexOf(tag);
 
-          seenVersions.add(versionKey);
-          releases.push(this.toRelease(item));
+            if (rank < 0 || (previous && targetTags.indexOf(previous.version) <= rank)) continue;
+          } else if (previous) continue;
+
+          releases.set(versionKey, this.toRelease(item));
         }
 
         if (pageReleases.length < RELEASES_PER_PAGE) {
@@ -249,7 +297,9 @@ export class ChangelogService {
     }
 
     return {
-      releases: releases.sort((a, b) => TagParser.compareSemVer(b.version, a.version)),
+      releases: [...releases.values()].sort((a, b) =>
+        TagParser.compareSemVer(b.version, a.version),
+      ),
       complete,
     };
   }
