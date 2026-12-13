@@ -99,7 +99,7 @@ describe("ChangelogService", () => {
 
     it("returns no link when the image repository cannot be resolved", async () => {
       await expect(
-        changelogService.fetchReleaseUrl(makeService({ metadata: { image: "nginx" } }), "1.26"),
+        changelogService.fetchReleaseUrl(makeService({ metadata: { image: "app" } }), "1.2"),
       ).resolves.toBeUndefined();
       expect(mockAxios.get).not.toHaveBeenCalled();
     });
@@ -144,13 +144,13 @@ describe("ChangelogService", () => {
     });
 
     it.each([
-      ["wyrm-server", "0.38.0", "0.43.1"],
-      ["wyrm-ui", "0.38.0-rc1", "0.43.0-rc1"],
+      ["app-server", "1.0.0", "1.2.1"],
+      ["app-ui", "1.0.0-rc1", "1.2.0-rc1"],
     ])("uses linked repository notes for %s", async (pkg, imageTag, latestVersion) => {
       const svc = makeService();
 
       Object.assign(svc.metadata!, {
-        image: `ghcr.io/wyrmrss/${pkg}`,
+        image: `ghcr.io/current-owner/${pkg}`,
         imageTag,
         latestVersion,
         hasUpdate: true,
@@ -159,20 +159,17 @@ describe("ChangelogService", () => {
         inspect: vi.fn().mockResolvedValue({
           Config: {
             Labels:
-              pkg === "wyrm-ui"
-                ? {
-                    "org.opencontainers.image.source":
-                      "https://github.com/nginx/docker-nginx-unprivileged",
-                  }
+              pkg === "app-ui"
+                ? { "org.opencontainers.image.source": "https://github.com/base-owner/runtime" }
                 : {},
           },
         }),
       });
       mockAxios.head.mockResolvedValueOnce({
-        headers: { location: `https://github.com/wyrmrss/WyrmRSS/pkgs/container/${pkg}` },
+        headers: { location: `https://github.com/current-owner/app/pkgs/container/${pkg}` },
       });
       mockAxios.get.mockResolvedValueOnce({
-        data: ["v0.43.1", "v0.43.0", "v0.43.0-rc1"].map(mockGithubRelease),
+        data: ["v1.2.1", "v1.2.0", "v1.2.0-rc1"].map(mockGithubRelease),
       });
 
       await expect(changelogService.fetchChangelog(svc)).resolves.toMatchObject({
@@ -180,35 +177,35 @@ describe("ChangelogService", () => {
         release: { version: `v${latestVersion}` },
       });
       expect(mockAxios.head).toHaveBeenCalledWith(
-        `https://github.com/users/wyrmrss/packages/container/package/${pkg}`,
+        `https://github.com/users/current-owner/packages/container/package/${pkg}`,
         expect.objectContaining({ maxRedirects: 0 }),
       );
       expect(mockAxios.get).toHaveBeenCalledWith(
-        "https://api.github.com/repos/wyrmrss/WyrmRSS/releases",
+        "https://api.github.com/repos/current-owner/app/releases",
         expect.any(Object),
       );
     });
 
     it.each([
-      ["wyrm-server", "0.38.0", "0.43.1"],
-      ["wyrm-ui", "0.38.0-rc1", "0.43.0-rc1"],
+      ["app-server", "1.0.0", "1.2.1"],
+      ["app-ui", "1.0.0-rc1", "1.2.0-rc1"],
     ])(
-      "uses build provenance for the unlinked kryoseu/%s image",
+      "uses build provenance for the unlinked legacy-owner/%s image",
       async (pkg, imageTag, latestVersion) => {
         const svc = makeService();
 
         Object.assign(svc.metadata!, {
-          image: `ghcr.io/kryoseu/${pkg}`,
+          image: `ghcr.io/legacy-owner/${pkg}`,
           imageTag,
           latestVersion,
           hasUpdate: true,
         });
-        const base = `https://ghcr.io/v2/kryoseu/${pkg}`;
+        const base = `https://ghcr.io/v2/legacy-owner/${pkg}`;
         const manifest = `sha256:${"a".repeat(64)}`;
         const layer = `sha256:${"b".repeat(64)}`;
         const predicateType = "https://slsa.dev/provenance/v1";
         const tag = `v${latestVersion}`;
-        const htmlUrl = `https://github.com/wyrmrss/WyrmRSS/releases/tag/${tag}`;
+        const htmlUrl = `https://github.com/current-owner/app/releases/tag/${tag}`;
 
         mockAxios.head.mockResolvedValueOnce({ status: 200, headers: {} });
         const responses = new Map<string, unknown>([
@@ -257,7 +254,9 @@ describe("ChangelogService", () => {
                     externalParameters: {
                       request: {
                         root: {
-                          request: { args: { "vcs:source": "https://github.com/kryoseu/WyrmRSS" } },
+                          request: {
+                            args: { "vcs:source": "https://github.com/legacy-owner/app" },
+                          },
                         },
                       },
                     },
@@ -267,7 +266,7 @@ describe("ChangelogService", () => {
             },
           ],
           [
-            "https://api.github.com/repos/kryoseu/WyrmRSS/releases",
+            "https://api.github.com/repos/legacy-owner/app/releases",
             { data: [{ ...mockGithubRelease(tag), html_url: htmlUrl }] },
           ],
         ]);
@@ -330,7 +329,7 @@ describe("ChangelogService", () => {
     });
 
     it("returns available:false when no GitHub repo can be resolved", async () => {
-      const svc = makeService({ metadata: { image: "nginx", imageTag: "1.25" } });
+      const svc = makeService({ metadata: { image: "app", imageTag: "1.2" } });
 
       // Bare library image — no owner/repo to try as GitHub
       const result = await changelogService.fetchChangelog(svc);
