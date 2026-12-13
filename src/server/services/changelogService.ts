@@ -10,6 +10,7 @@ import { httpErrorSummary } from "../lib/httpRequest.js";
 import { logger } from "../lib/logService.js";
 import { TagParser } from "../lib/tagParser.js";
 import { dockerRuntime } from "./containerRuntime/dockerRuntime.js";
+import { ghcrProvenanceRepo } from "./registry/ghcrProvenance.js";
 import { REQUEST_TIMEOUT } from "./registry/types.js";
 
 const GITHUB_API = "https://api.github.com";
@@ -25,9 +26,10 @@ export class ChangelogService {
     return config.githubToken ? { Authorization: `Bearer ${config.githubToken}` } : {};
   }
 
-  private async linkedGhcrRepo(
+  private async resolveGhcrRepo(
     owner: string,
     packageName: string,
+    tag?: string,
     signal?: AbortSignal,
   ): Promise<string | undefined> {
     // Public package pages redirect to /owner/repo/pkgs/container/name when linked.
@@ -35,12 +37,16 @@ export class ChangelogService {
     const url = `https://github.com/users/${owner}/packages/container/package/${encodeURIComponent(packageName)}`;
 
     try {
-      const { headers } = await axios.head(url, {
+      const { headers, status } = await axios.head(url, {
         signal,
         timeout: REQUEST_TIMEOUT,
         maxRedirects: 0,
-        validateStatus: (status) => status >= 300 && status < 400,
+        validateStatus: (status) => status === 200 || (status >= 300 && status < 400),
       });
+
+      // A 200 is the standalone package page, not a redirect to a linked repo.
+      if (status === 200 && tag)
+        return await ghcrProvenanceRepo(`${owner}/${packageName}`, tag, signal);
 
       if (typeof headers.location !== "string") return;
 
@@ -67,7 +73,7 @@ export class ChangelogService {
     // A package's linked repository identifies the built image; OCI labels can be
     // inherited unchanged from a base image and point to an unrelated project.
     if (ghcr) {
-      const repo = await this.linkedGhcrRepo(ghcr[1], ghcr[2], signal);
+      const repo = await this.resolveGhcrRepo(ghcr[1], ghcr[2], service.metadata?.imageTag, signal);
 
       if (signal?.aborted) return null;
 

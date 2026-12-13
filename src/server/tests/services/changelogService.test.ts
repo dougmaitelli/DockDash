@@ -189,6 +189,102 @@ describe("ChangelogService", () => {
       );
     });
 
+    it.each([
+      ["wyrm-server", "0.38.0", "0.43.1"],
+      ["wyrm-ui", "0.38.0-rc1", "0.43.0-rc1"],
+    ])(
+      "uses build provenance for the unlinked kryoseu/%s image",
+      async (pkg, imageTag, latestVersion) => {
+        const svc = makeService();
+
+        Object.assign(svc.metadata!, {
+          image: `ghcr.io/kryoseu/${pkg}`,
+          imageTag,
+          latestVersion,
+          hasUpdate: true,
+        });
+        const base = `https://ghcr.io/v2/kryoseu/${pkg}`;
+        const manifest = `sha256:${"a".repeat(64)}`;
+        const layer = `sha256:${"b".repeat(64)}`;
+        const predicateType = "https://slsa.dev/provenance/v1";
+        const tag = `v${latestVersion}`;
+        const htmlUrl = `https://github.com/wyrmrss/WyrmRSS/releases/tag/${tag}`;
+
+        mockAxios.head.mockResolvedValueOnce({ status: 200, headers: {} });
+        const responses = new Map<string, unknown>([
+          [
+            "https://ghcr.io/v2/",
+            {
+              status: 401,
+              headers: { "www-authenticate": 'Bearer realm="https://ghcr.io/token"' },
+            },
+          ],
+          ["https://ghcr.io/token", { data: { token: "pull-token" } }],
+          [
+            `${base}/manifests/${imageTag}`,
+            {
+              data: {
+                manifests: [
+                  {
+                    digest: manifest,
+                    annotations: { "vnd.docker.reference.type": "attestation-manifest" },
+                  },
+                ],
+              },
+            },
+          ],
+          [
+            `${base}/manifests/${manifest}`,
+            {
+              data: {
+                layers: [
+                  {
+                    digest: layer,
+                    mediaType: "application/vnd.in-toto+json",
+                    annotations: { "in-toto.io/predicate-type": predicateType },
+                  },
+                ],
+              },
+            },
+          ],
+          [
+            `${base}/blobs/${layer}`,
+            {
+              data: {
+                predicateType,
+                predicate: {
+                  buildDefinition: {
+                    externalParameters: {
+                      request: {
+                        root: {
+                          request: { args: { "vcs:source": "https://github.com/kryoseu/WyrmRSS" } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+          [
+            "https://api.github.com/repos/kryoseu/WyrmRSS/releases",
+            { data: [{ ...mockGithubRelease(tag), html_url: htmlUrl }] },
+          ],
+        ]);
+
+        mockAxios.get.mockImplementation(async (url: string) => {
+          if (!responses.has(url)) throw new Error(`Unexpected request: ${url}`);
+
+          return responses.get(url);
+        });
+
+        await expect(changelogService.fetchChangelog(svc)).resolves.toMatchObject({
+          available: true,
+          release: { version: tag, htmlUrl },
+        });
+      },
+    );
+
     it("keeps the OCI source when a GHCR package isn't publicly linked", async () => {
       const svc = makeService();
 
