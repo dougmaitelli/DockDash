@@ -1,0 +1,15 @@
+name: Commit policy
+
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    uses: dougmaitelli/gh-actions/.github/workflows/conventional-commits.yml@latest

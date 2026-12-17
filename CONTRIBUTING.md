@@ -78,6 +78,8 @@ Maintainers may ask for changes or close proposals that do not fit the project d
 
 ## Commit and release notes
 
-Use a concise imperative summary, such as `Fix stale health status after refresh`. Release notes are generated from commit messages when a `v*` tag is published, so user-facing commits should explain the observable change clearly.
+Use Conventional Commits for pull request titles and direct commits to `master`, for example `fix: refresh stale health status` or `feat(kubernetes): add pod discovery`. Mark breaking changes with `!` before the colon in the PR title, even if a commit already includes a `BREAKING CHANGE:` footer.
+
+Run `pnpm run hooks` to install or refresh the [shared commit and push checks](https://github.com/dougmaitelli/gh-actions#install-local-hooks) in your clone.
 
 See [Release process](docs/RELEASING.md) for versioning and publishing details.

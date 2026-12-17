@@ -1,6 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: npm
+    commit-message:
+      prefix: build(deps)
+      prefix-development: build(deps-dev)
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
@@ -68,6 +71,8 @@ updates:
       - dependencies
     directory: /
   - package-ecosystem: npm
+    commit-message:
+      prefix: docs(deps)
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
@@ -94,6 +99,8 @@ updates:
       - dependencies
     directory: /docs
   - package-ecosystem: github-actions
+    commit-message:
+      prefix: ci(deps)
     directory: /
     schedule:
       interval: weekly
@@ -120,6 +127,8 @@ updates:
       - dependencies
       - docker
     directory: /
+    commit-message:
+      prefix: build(deps)
     open-pull-requests-limit: 3
     groups:
       container-images-minor-patch:
@@ -140,6 +149,8 @@ updates:
       - dependencies
       - docker
     directory: /e2e
+    commit-message:
+      prefix: test(deps)
     open-pull-requests-limit: 3
     groups:
       browser-images-minor-patch:

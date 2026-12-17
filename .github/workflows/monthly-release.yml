@@ -1,0 +1,16 @@
+name: Monthly dependency release
+
+on:
+  schedule:
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  release:
+    uses: dougmaitelli/gh-actions/.github/workflows/monthly-release.yml@latest
+    with:
+      release-workflow: ci.yml
