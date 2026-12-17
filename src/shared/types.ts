@@ -76,8 +76,11 @@ export interface ServiceMetadata {
   image?: string;
   imageTag?: string;
   imageDigest?: string;
+  currentVersion?: string;
   hasUpdate?: boolean;
   latestVersion?: string;
+  latestDigest?: string;
+  versionRetryAt?: number;
   updateCheckedAt?: string;
 }
 

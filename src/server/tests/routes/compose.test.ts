@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   file: "",
   hasUpdate: true,
   target: "2.0",
+  latestDigest: undefined as string | undefined,
   proven: true,
   offline: false,
   beforeWrite: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock("@server/db/serviceRepository.js", () => ({
         image: id,
         imageTag: "1.0",
         latestVersion: state.target,
+        latestDigest: state.latestDigest,
         hasUpdate: state.hasUpdate,
         updateCheckedAt: state.proven ? "2026-08-01T00:00:00Z" : undefined,
       },
@@ -87,6 +89,7 @@ beforeEach(() => {
   state.proven = true;
   state.hasUpdate = true;
   state.target = "2.0";
+  state.latestDigest = undefined;
   state.offline = false;
   state.beforeWrite.mockReset();
   fs.writeFileSync(state.file, original);
@@ -104,6 +107,14 @@ it("applies concurrent sibling updates from one view without losing unrelated ed
   );
   expect((await lookup()).applied).toBe(true);
   await apply("web", web.revision).expect(409);
+});
+it("rejects a digest update even when it has a valid release tag", async () => {
+  const { revision } = await lookup();
+
+  state.latestDigest = "sha256:new";
+  expect(await lookup()).toBeNull();
+  await apply("web", revision).expect(409);
+  expect(fs.readFileSync(state.file, "utf8")).toBe(original);
 });
 it("requires a current checker result, matching version and service pin", async () => {
   const { revision } = await lookup();

@@ -19,6 +19,7 @@ export function ComposeUpdate({ service }: { service: Service }) {
     service.source !== ServiceSource.DOCKER ||
     !service.id ||
     !service.metadata?.hasUpdate ||
+    service.metadata.latestDigest ||
     !target
   )
     return null;

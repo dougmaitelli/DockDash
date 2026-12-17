@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { isAxiosError } from "axios";
 
 import type { Service } from "@shared";
-import { isContainerService, ServiceSource, ServiceStatus } from "@shared";
+import { isContainerService, ServiceSource, ServiceStatus, updateLabel } from "@shared";
 import type { UpdateServiceRequest } from "@shared/requestSchemas.js";
 
 import { CertificateHealthDot } from "@/components/CertificateHealthDot";
@@ -427,7 +427,6 @@ export default function Services() {
                 }[service.source];
                 const imageTag = service.metadata?.imageTag;
                 const hasUpdate = service.metadata?.hasUpdate;
-                const latestVersion = service.metadata?.latestVersion;
 
                 return (
                   <tr
@@ -511,10 +510,12 @@ export default function Services() {
                             <>
                               <Icons.ArrowRight size={10} className="text-muted-foreground" />
                               <span
-                                title={latestVersion}
+                                title={
+                                  service.metadata?.latestVersion ?? service.metadata?.latestDigest
+                                }
                                 className="inline-block truncate px-1.5 py-px bg-warning/10 text-warning border border-warning/30 rounded text-[0.65rem] font-mono"
                               >
-                                {latestVersion ?? t("services.updateBadge")}
+                                {updateLabel(service.metadata) ?? t("services.updateBadge")}
                               </span>
                               <ComposeUpdate service={service} />
                             </>

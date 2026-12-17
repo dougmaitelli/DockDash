@@ -29,6 +29,7 @@ function currentUpdate(id: string) {
     !service ||
     service.source !== ServiceSource.DOCKER ||
     !meta?.hasUpdate ||
+    meta.latestDigest ||
     !meta.updateCheckedAt ||
     !meta.image ||
     !meta.imageTag ||

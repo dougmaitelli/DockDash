@@ -28,8 +28,11 @@ export const serviceMetadataResponseSchema = z
     image: z.string().optional(),
     imageTag: z.string().optional(),
     imageDigest: z.string().optional(),
+    currentVersion: z.string().optional(),
     hasUpdate: z.boolean().optional(),
     latestVersion: z.string().optional(),
+    latestDigest: z.string().optional(),
+    versionRetryAt: z.number().optional(),
     updateCheckedAt: z.string().optional(),
   })
   .strip();

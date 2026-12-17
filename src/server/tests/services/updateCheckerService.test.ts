@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ServiceSource, ServiceStatus } from "@shared";
@@ -11,6 +12,7 @@ const mockDb = vi.hoisted(() => ({
 const mockRegistryClient = vi.hoisted(() => ({
   parseImageRef: vi.fn(),
   getManifestDigest: vi.fn(),
+  resolveDigestVersions: vi.fn(),
   getRepositoryTags: vi.fn(),
 }));
 
@@ -62,6 +64,7 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
     mockNotificationService.notify.mockResolvedValue(undefined);
     mockNotificationService.configured = true;
     fetchReleaseUrl.mockResolvedValue(undefined);
+    mockRegistryClient.resolveDigestVersions.mockResolvedValue(new Map());
     // Default: parseImageRef returns a valid ref
     mockRegistryClient.parseImageRef.mockReturnValue({
       registry: "registry-1.docker.io",
@@ -116,10 +119,13 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
 
       await updateCheckerService.checkAllServicesForUpdates();
 
-      // latestVersion is stored as a truncated digest: sha256:<12-chars>…
       expect(mockDb.updateServiceMetadata).toHaveBeenCalledWith(
         "svc-1",
-        expect.objectContaining({ hasUpdate: true, latestVersion: expect.stringContaining("new") }),
+        expect.objectContaining({
+          hasUpdate: true,
+          latestDigest: "sha256:new",
+          latestVersion: undefined,
+        }),
       );
     });
 
@@ -142,6 +148,7 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
       mockRegistryClient.getManifestDigest.mockResolvedValue("sha256:same");
 
       await updateCheckerService.checkAllServicesForUpdates();
+      expect(mockRegistryClient.resolveDigestVersions).not.toHaveBeenCalled();
 
       expect(mockDb.updateServiceMetadata).toHaveBeenCalledWith(
         "svc-1",
@@ -299,6 +306,161 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
   });
 
   describe("non-semver floating tag (e.g. 'dev', 'stable')", () => {
+    it("keeps the digest and both release tags, then reuses them for the same update", async () => {
+      const metadata = {
+        image: "owner/app",
+        imageTag: "v3",
+        imageDigest: `sha256:${"a".repeat(64)}`,
+      };
+      const target = `sha256:${"b".repeat(64)}`;
+      const svc = makeDockerService({ metadata });
+      const release = "https://github.com/owner/app/releases/tag/v3.2.1";
+
+      mockDb.getServices.mockReturnValue([svc]);
+      mockRegistryClient.getManifestDigest.mockResolvedValue(target);
+      mockRegistryClient.resolveDigestVersions.mockResolvedValueOnce(
+        new Map([
+          [metadata.imageDigest, "v3.2.0"],
+          [target, "v3.2.1"],
+        ]),
+      );
+      fetchReleaseUrl.mockResolvedValue(release);
+
+      await updateCheckerService.checkAllServicesForUpdates();
+
+      const update = {
+        hasUpdate: true,
+        latestDigest: target,
+        currentVersion: "v3.2.0",
+        latestVersion: "v3.2.1",
+      };
+
+      expect(mockDb.updateServiceMetadata).toHaveBeenCalledWith(
+        "svc-1",
+        expect.objectContaining(update),
+      );
+      expect(fetchReleaseUrl).toHaveBeenCalledWith(svc, "v3.2.1", expect.any(AbortSignal));
+      expect(mockNotificationService.notify).toHaveBeenCalledWith(
+        "notifications.updateAvailable",
+        `• notifications.updateEntry\n  ${release}`,
+        "warning",
+      );
+      Object.assign(metadata, update);
+      await updateCheckerService.checkAllServicesForUpdates();
+      expect(mockRegistryClient.resolveDigestVersions).toHaveBeenCalledOnce();
+      expect(mockDb.updateServiceMetadata).toHaveBeenLastCalledWith(
+        "svc-1",
+        expect.objectContaining(update),
+      );
+      expect(mockNotificationService.notify).toHaveBeenCalledOnce();
+    });
+
+    it.each(["neither", "current", "target"])(
+      "retries only missing versions after cooldown when %s was initially found",
+      async (found) => {
+        vi.useFakeTimers();
+        try {
+          const running = "sha256:running";
+          const target = "sha256:target";
+          const metadata = { image: "owner/app", imageTag: "latest", imageDigest: running };
+          const releases: Record<string, string> = { [running]: "1.0.0", [target]: "1.1.0" };
+          const initial = new Map<string, string>();
+
+          if (found === "current") initial.set(running, "1.0.0");
+
+          if (found === "target") initial.set(target, "1.1.0");
+
+          mockDb.getServices.mockReturnValue([makeDockerService({ metadata })]);
+          mockRegistryClient.getManifestDigest.mockResolvedValue(target);
+          mockRegistryClient.resolveDigestVersions.mockResolvedValueOnce(initial);
+          const scan = async () => {
+            await updateCheckerService.checkAllServicesForUpdates();
+            Object.assign(metadata, mockDb.updateServiceMetadata.mock.lastCall![1]);
+          };
+
+          await scan();
+          expect(metadata).toMatchObject({ hasUpdate: true, latestDigest: target });
+          await vi.advanceTimersByTimeAsync(60_000);
+          await scan();
+          expect(mockRegistryClient.resolveDigestVersions).toHaveBeenCalledOnce();
+
+          const missing = [target, running].filter((digest) => !initial.has(digest));
+
+          mockRegistryClient.resolveDigestVersions.mockResolvedValueOnce(
+            new Map(missing.map((digest) => [digest, releases[digest]])),
+          );
+          await vi.advanceTimersByTimeAsync(14 * 60_000);
+          await scan();
+          expect(mockRegistryClient.resolveDigestVersions.mock.lastCall![1]).toEqual(missing);
+          expect(metadata).toMatchObject({
+            hasUpdate: true,
+            currentVersion: "1.0.0",
+            latestVersion: "1.1.0",
+            versionRetryAt: undefined,
+          });
+          expect(mockNotificationService.notify).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it("bypasses a previous digest's cooldown when the tag moves again", async () => {
+      mockDb.getServices.mockReturnValue([
+        makeDockerService({
+          metadata: {
+            image: "owner/app",
+            imageTag: "latest",
+            imageDigest: "sha256:running",
+            currentVersion: "1.0.0",
+            latestDigest: "sha256:previous",
+            versionRetryAt: Date.now() + 60_000,
+            hasUpdate: true,
+          },
+        }),
+      ]);
+      mockRegistryClient.getManifestDigest.mockResolvedValue("sha256:next");
+      mockRegistryClient.resolveDigestVersions.mockResolvedValueOnce(
+        new Map([["sha256:next", "1.2.0"]]),
+      );
+
+      await updateCheckerService.checkAllServicesForUpdates();
+
+      expect(mockDb.updateServiceMetadata).toHaveBeenCalledWith(
+        "svc-1",
+        expect.objectContaining({ latestDigest: "sha256:next", latestVersion: "1.2.0" }),
+      );
+    });
+
+    it("drops a stale target version when the next digest has no matching tag", async () => {
+      mockDb.getServices.mockReturnValue([
+        makeDockerService({
+          metadata: {
+            image: "owner/app",
+            imageTag: "18",
+            imageDigest: "sha256:running",
+            currentVersion: "18.1",
+            latestDigest: "sha256:previous",
+            latestVersion: "18.2",
+            hasUpdate: true,
+          },
+        }),
+      ]);
+      mockRegistryClient.getManifestDigest.mockResolvedValue("sha256:new");
+
+      await updateCheckerService.checkAllServicesForUpdates();
+
+      expect(mockDb.updateServiceMetadata).toHaveBeenCalledWith(
+        "svc-1",
+        expect.objectContaining({
+          hasUpdate: true,
+          currentVersion: "18.1",
+          latestDigest: "sha256:new",
+          latestVersion: undefined,
+        }),
+      );
+    });
+
     it("detects an update via digest comparison when the registry digest differs", async () => {
       const svc = makeDockerService({
         metadata: {
@@ -395,8 +557,8 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
 
       await updateCheckerService.checkAllServicesForUpdates();
 
-      expect(fetchReleaseUrl).toHaveBeenCalledWith(first, "1.26", undefined);
-      expect(fetchReleaseUrl).toHaveBeenCalledWith(second, "1.26", undefined);
+      expect(fetchReleaseUrl).toHaveBeenCalledWith(first, "1.26", expect.any(AbortSignal));
+      expect(fetchReleaseUrl).toHaveBeenCalledWith(second, "1.26", expect.any(AbortSignal));
       expect(mockNotificationService.notify).toHaveBeenCalledWith(
         "notifications.updatesAvailable",
         "• notifications.updateEntry\n  https://github.com/owner/my-app/releases/tag/v1.26\n• notifications.updateEntry\n  https://github.com/owner/second-app/releases/tag/v1.26",
@@ -568,6 +730,67 @@ describe("UpdateCheckerService.checkAllServicesForUpdates", () => {
       expect.objectContaining({ hasUpdate: false }),
     );
     expect(mockNotificationService.notify).not.toHaveBeenCalled();
+  });
+
+  it("publishes every detected update when the shared lookup budget expires", async () => {
+    vi.useFakeTimers();
+    try {
+      const services = Array.from({ length: 6 }, (_, i) =>
+        makeDockerService({
+          id: String(i),
+          metadata: { image: `app-${i}`, imageTag: "latest", imageDigest: "sha256:old" },
+        }),
+      );
+
+      mockDb.getServices.mockReturnValue(services);
+      mockRegistryClient.getManifestDigest.mockResolvedValue("sha256:new");
+      mockRegistryClient.resolveDigestVersions.mockImplementation(
+        async (_ref, _digests, signal: AbortSignal) => {
+          await once(signal, "abort");
+
+          return new Map();
+        },
+      );
+
+      const check = updateCheckerService.checkAllServicesForUpdates();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mockRegistryClient.getManifestDigest).toHaveBeenCalledTimes(6);
+      expect(mockRegistryClient.resolveDigestVersions).toHaveBeenCalledTimes(5);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await check;
+      expect(mockRegistryClient.resolveDigestVersions).toHaveBeenCalledTimes(5);
+      expect(mockDb.updateServiceMetadata).toHaveBeenCalledTimes(6);
+      expect(mockDb.updateServiceMetadata).toHaveBeenCalledWith(
+        "5",
+        expect.objectContaining({
+          hasUpdate: true,
+          latestDigest: "sha256:new",
+          versionRetryAt: undefined,
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("skips optional requests when detection finishes near the job deadline", async () => {
+    mockDb.getServices.mockReturnValue([
+      makeDockerService(),
+      makeDockerService({
+        id: "floating",
+        metadata: { image: "app", imageTag: "latest", imageDigest: "sha256:old" },
+      }),
+    ]);
+    mockRegistryClient.getRepositoryTags.mockResolvedValue(["1.26"]);
+    mockRegistryClient.getManifestDigest.mockResolvedValue("sha256:new");
+
+    await updateCheckerService.checkAllServicesForUpdates(undefined, performance.now() + 1000);
+
+    expect(mockRegistryClient.resolveDigestVersions).not.toHaveBeenCalled();
+    expect(fetchReleaseUrl).not.toHaveBeenCalled();
+    expect(mockDb.updateServiceMetadata).toHaveBeenCalledTimes(2);
+    expect(mockNotificationService.notify).toHaveBeenCalledOnce();
   });
 
   it("does not publish a cancelled batch or start queued lookups", async () => {

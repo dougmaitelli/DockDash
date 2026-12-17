@@ -295,7 +295,10 @@ describe("updateServiceMetadata", () => {
     const svc = svcRepo.saveService({ name: "web", host: "h", metadata: identity });
     const checked = {
       hasUpdate: true,
+      currentVersion: "1.0.1",
       latestVersion: "2.0",
+      latestDigest: "target",
+      versionRetryAt: 1234567890,
       updateCheckedAt: "2026-08-01T00:00:00Z",
     };
 
@@ -307,7 +310,33 @@ describe("updateServiceMetadata", () => {
 
     expect(metadata?.hasUpdate).toBe(false);
     expect(metadata).not.toHaveProperty("latestVersion");
+    expect(metadata).not.toHaveProperty("currentVersion");
+    expect(metadata).not.toHaveProperty("latestDigest");
+    expect(metadata).not.toHaveProperty("versionRetryAt");
     expect(metadata).not.toHaveProperty("updateCheckedAt");
+  });
+
+  it("retains the resolved release after deploying the checked floating image", () => {
+    const svc = svcRepo.saveService({
+      name: "web",
+      host: "h",
+      metadata: { image: "web", imageTag: "latest", imageDigest: "old" },
+    });
+
+    svcRepo.updateServiceMetadata(svc.id, {
+      hasUpdate: true,
+      currentVersion: "1.0",
+      latestVersion: "1.1",
+      latestDigest: "new",
+    });
+    svcRepo.updateServiceMetadata(svc.id, { imageDigest: "new" });
+    expect(svcRepo.getService(svc.id)?.metadata).toEqual({
+      image: "web",
+      imageTag: "latest",
+      imageDigest: "new",
+      currentVersion: "1.1",
+      hasUpdate: false,
+    });
   });
 
   it("is a no-op for a non-existent service", () => {
@@ -666,15 +695,18 @@ describe("getServiceStatuses", () => {
       },
     });
 
-    svcRepo.updateServiceMetadata(svc.id!, { hasUpdate: false, latestVersion: "v1" });
+    const update = {
+      hasUpdate: true,
+      currentVersion: "v1.1",
+      latestVersion: "v1.2",
+      latestDigest: "sha256:new",
+    };
+
+    svcRepo.updateServiceMetadata(svc.id!, update);
 
     const [status] = svcRepo.getServiceStatuses();
 
-    expect(status.metadata).toEqual({
-      imageTag: "v1",
-      hasUpdate: false,
-      latestVersion: "v1",
-    });
+    expect(status.metadata).toEqual({ imageTag: "v1", ...update });
     expect(status.metadata).not.toHaveProperty("containerId");
   });
 });

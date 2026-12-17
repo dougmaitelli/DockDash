@@ -1,6 +1,6 @@
 import type { MouseEvent as ReactMouseEvent } from "react";
 
-import { isContainerService, Service, ServiceStatus } from "@shared";
+import { isContainerService, Service, ServiceStatus, updateLabel } from "@shared";
 
 import { CertificateHealthDot } from "@/components/CertificateHealthDot";
 import { Icons } from "@/components/Icons";
@@ -293,7 +293,7 @@ export function ServiceNode({
                 <>
                   <Icons.ArrowRight size={10} className="text-muted-foreground" />
                   <span className="inline-block px-[5px] py-px bg-warning/10 text-warning border border-warning/30 rounded text-[0.6rem] font-mono shrink-0">
-                    {(service.metadata.latestVersion as string | undefined) ?? "update available"}
+                    {updateLabel(service.metadata) ?? "update available"}
                   </span>
                 </>
               )}

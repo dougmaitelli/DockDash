@@ -17,6 +17,8 @@ const GITHUB_API = "https://api.github.com";
 const RELEASES_PER_PAGE = 100;
 const MAX_RELEASE_PAGES = 50;
 const OCI_SOURCE_LABEL = "org.opencontainers.image.source";
+const PRERELEASE_SUFFIX =
+  /(?:^|[-._])(?:alpha|beta|rc|pre(?:view)?|dev|nightly|snapshot|canary|edge|next|unstable|milestone|experimental|test|[abm](?=\d))\d*(?=$|[-._+])/i;
 
 // In-memory cache scoped to the service, image and requested range.
 const cache = new Map<string, ChangelogResponse>();
@@ -150,23 +152,30 @@ export class ChangelogService {
       seen.add(t.startsWith("v") ? t.slice(1) : `v${t}`);
     };
 
-    addWithVVariant(tag);
-
-    // Also try the bare semver without any prefix/suffix (e.g. "0.17.1-rocm" → "0.17.1")
     const parsed = TagParser.extractSemVer(tag);
 
-    if (parsed && (parsed.prefix || parsed.suffix)) addWithVVariant(parsed.version);
+    if (!parsed) {
+      addWithVVariant(tag);
 
-    // Fallback: iteratively strip trailing .0 parts and add each shorter form as a candidate.
-    // The update checker stores the longest available form, but GitHub releases sometimes
-    // only tag shorter forms. Handles multiple levels: "1.2.0.0" → "1.2.0" → "1.2".
-    if (parsed) {
-      let parts = [...parsed.parts];
+      return seen;
+    }
 
-      while (parts.length > 2 && parts[parts.length - 1] === 0) {
-        parts = parts.slice(0, -1);
-        addWithVVariant(parsed.prefix + parts.join(".") + parsed.suffix);
-      }
+    // Drop image-specific prefixes and variants, but never turn an RC into a stable release.
+    const suffix = PRERELEASE_SUFFIX.test(parsed.suffix) ? parsed.suffix : "";
+    const addVersion = (version: string) => {
+      addWithVVariant(parsed.prefix + version + parsed.suffix);
+
+      if (parsed.prefix || parsed.suffix !== suffix) addWithVVariant(version + suffix);
+    };
+
+    addVersion(parsed.version);
+
+    // GitHub sometimes uses shorter forms: "1.2.0.0" → "1.2.0" → "1.2".
+    const { parts } = parsed;
+
+    while (parts.length > 2 && parts[parts.length - 1] === 0) {
+      parts.pop();
+      addVersion(parts.join("."));
     }
 
     return seen;
@@ -243,7 +252,12 @@ export class ChangelogService {
     const current = TagParser.extractSemVer(currentTag);
     const latest = TagParser.extractSemVer(latestTag);
 
-    if (!current || !latest) return { releases: [], complete: true };
+    // A rebuild of the same version has no intervening releases. Use exact lookup instead.
+    if (!current || !latest || TagParser.compareSemVer(current, latest) >= 0) {
+      return { releases: [], complete: true };
+    }
+
+    const stableTarget = !PRERELEASE_SUFFIX.test(latest.suffix);
 
     let complete = false;
 
@@ -280,14 +294,19 @@ export class ChangelogService {
 
           // Show one release per numeric version. At the target, prefer its exact
           // tag (or v-variant) over a fallback even if GitHub lists the fallback first.
-          const versionKey = parsed.parts.join(".");
+          const versionKey = comparison === 0 ? latest.version : parsed.version;
           const previous = releases.get(versionKey);
 
           if (comparison === 0) {
             const rank = targetTags.indexOf(tag);
 
             if (rank < 0 || (previous && targetTags.indexOf(previous.version) <= rank)) continue;
-          } else if (previous) continue;
+          } else if (
+            previous ||
+            (stableTarget && (item.prerelease === true || PRERELEASE_SUFFIX.test(parsed.suffix)))
+          ) {
+            continue;
+          }
 
           releases.set(versionKey, this.toRelease(item));
         }
@@ -323,18 +342,20 @@ export class ChangelogService {
   }
 
   async fetchChangelog(service: Service): Promise<ChangelogResponse> {
-    const tag = service.metadata?.hasUpdate
-      ? (service.metadata.latestVersion ?? service.metadata.imageTag)
-      : service.metadata?.imageTag;
+    const metadata = service.metadata;
+    const currentTag = metadata?.currentVersion ?? metadata?.imageTag;
+    const tag = metadata?.hasUpdate ? metadata.latestVersion : currentTag;
 
-    if (!tag) return { available: false, reason: "No image tag available" };
+    if (!tag) {
+      return {
+        available: false,
+        reason: metadata?.latestDigest
+          ? "No release tag found for the updated image"
+          : "No image tag available",
+      };
+    }
 
-    const cacheKey = JSON.stringify([
-      service.id,
-      service.metadata?.image,
-      service.metadata?.imageTag,
-      tag,
-    ]);
+    const cacheKey = JSON.stringify([service.id, metadata?.image, currentTag, tag]);
     const cached = cache.get(cacheKey);
 
     if (cached) return cached;
@@ -352,16 +373,8 @@ export class ChangelogService {
     let releases: ChangelogRelease[] = [];
     let complete = true;
 
-    if (
-      service.metadata?.hasUpdate &&
-      service.metadata.imageTag &&
-      service.metadata.latestVersion
-    ) {
-      ({ releases, complete } = await this.fetchReleasesBetween(
-        repo,
-        service.metadata.imageTag,
-        service.metadata.latestVersion,
-      ));
+    if (metadata?.hasUpdate && currentTag) {
+      ({ releases, complete } = await this.fetchReleasesBetween(repo, currentTag, tag));
     }
 
     // Preserve exact-tag lookup (including its tag variants) as a fallback for repositories

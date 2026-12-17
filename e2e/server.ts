@@ -53,7 +53,10 @@ const data = dashboardDataResponseSchema.parse(DASHBOARD);
 const scanServices = data.services.map((service) => {
   const {
     hasUpdate: _hasUpdate,
+    currentVersion: _currentVersion,
     latestVersion: _latestVersion,
+    latestDigest: _latestDigest,
+    versionRetryAt: _versionRetryAt,
     updateCheckedAt: _updateCheckedAt,
     ...metadata
   } = service.metadata ?? {};
@@ -110,6 +113,20 @@ function reset(nextScenario = "default") {
                     service.name === composeContainer.name && {
                       containerId: MOCK_CONTAINER_IDS.get(composeContainer.name),
                       imageTag: composeContainer.imageTag,
+                    }),
+                  ...(scenario === "compose-update" &&
+                    service.name === "postgres" && {
+                      imageDigest: `sha256:${"0".repeat(64)}`,
+                      currentVersion: "17.4",
+                      hasUpdate: true,
+                      latestDigest: `sha256:${"0123456789abcdef".repeat(4)}`,
+                      latestVersion: "17.5",
+                    }),
+                  ...(scenario === "compose-update" &&
+                    service.name === "redis" && {
+                      imageDigest: `sha256:${"1".repeat(64)}`,
+                      hasUpdate: true,
+                      latestDigest: `sha256:${"fedcba9876543210".repeat(4)}`,
                     }),
                 }
               : service.metadata,
