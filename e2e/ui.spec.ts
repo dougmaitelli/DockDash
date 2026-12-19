@@ -63,8 +63,7 @@ test("service details, certificates and resources", async ({ page }) => {
   await showResources(page);
   await screenshot(page, "service-resources.png");
 
-  await page.goto("/");
-  await page.locator(`[data-service-id="${IDS.grafana}"]`).dblclick();
+  await openService(page, IDS.grafana);
 
   await expect(page.locator("[data-drawer]")).toContainText("homelab");
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);

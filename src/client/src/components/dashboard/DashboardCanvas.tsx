@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Background,
@@ -24,10 +24,17 @@ import {
   useNodesInitialized,
   useNodesState,
   useReactFlow,
+  useUpdateNodeInternals,
 } from "@xyflow/react";
 
 import type { Service, ServiceLink, ServicePosition, ServiceWithPosition } from "@shared";
-import { isContainerService, ServiceLinkType, ServiceSource, ServiceStatus } from "@shared";
+import {
+  isContainerService,
+  ServiceLinkType,
+  ServiceSource,
+  ServiceStatus,
+  updateLabel,
+} from "@shared";
 import type {
   CreateLinkRequest,
   CreateServiceRequest,
@@ -100,6 +107,8 @@ const NODE_WIDTH = 220;
 const NODE_HEIGHT = 120;
 const DEFAULT_CONTAINER_WIDTH = 400;
 const DEFAULT_CONTAINER_HEIGHT = 280;
+const FIT_VIEW_OPTIONS = { padding: 0.18, maxZoom: 1 };
+const NO_PORTS: number[] = [];
 
 function getLinkColor(type: ServiceLinkType): string {
   return LINK_TYPES.find((candidate) => candidate.value === type)?.color || "var(--accent-gray)";
@@ -176,6 +185,12 @@ function ServiceFlowNode({ id, data, selected }: NodeProps<ServiceFlowNode>) {
     onResizeEnd,
   } = data;
   const certificateHealth = useCertificateHealth(service.id);
+  const updateNodeInternals = useUpdateNodeInternals();
+
+  useLayoutEffect(() => {
+    updateNodeInternals(id);
+  }, [id, isContainer, targetPorts, updateNodeInternals]);
+
   const statusClass =
     service.status === ServiceStatus.UP
       ? "bg-success/15 text-success"
@@ -282,7 +297,7 @@ function ServiceFlowNode({ id, data, selected }: NodeProps<ServiceFlowNode>) {
             </span>
             {service.metadata.hasUpdate && (
               <span className="px-[5px] py-px bg-warning/10 text-warning border border-warning/30 rounded text-[0.6rem] font-mono">
-                {service.metadata.latestVersion ?? "update available"}
+                {updateLabel(service.metadata) ?? "update available"}
               </span>
             )}
           </div>
@@ -438,7 +453,7 @@ function DashboardFlow(props: DashboardCanvasProps) {
     ServiceFlowNode,
     ServiceFlowEdge
   >();
-  const initialFitDone = useRef(false);
+  const [initialFitDone, setInitialFitDone] = useState(false);
 
   const handleResizeEnd = useCallback(
     (id: string, width: number, height: number) => {
@@ -458,29 +473,23 @@ function DashboardFlow(props: DashboardCanvasProps) {
     setEditingNode(service);
   }, []);
 
-  const flowNodes = useMemo<ServiceFlowNode[]>(() => {
-    const childCounts = new Map<string, number>();
-
-    services.forEach((service) => {
-      if (service.position?.parentId)
-        childCounts.set(
-          service.position.parentId,
-          (childCounts.get(service.position.parentId) ?? 0) + 1,
-        );
-    });
-    const portsByTarget = new Map<string, Set<number>>();
+  const portsByTarget = useMemo(() => {
+    const groups = new Map<string, Set<number>>();
 
     links.forEach((link) => {
       if (link.targetPort == null) return;
 
-      const ports = portsByTarget.get(link.targetId) ?? new Set<number>();
+      const ports = groups.get(link.targetId) ?? new Set<number>();
 
       ports.add(link.targetPort);
-      portsByTarget.set(link.targetId, ports);
+      groups.set(link.targetId, ports);
     });
 
+    return new Map([...groups].map(([id, ports]) => [id, [...ports].sort((a, b) => a - b)]));
+  }, [links]);
+
+  const flowNodes = useMemo<ServiceFlowNode[]>(() => {
     return services.map((service, index) => {
-      const isContainer = childCounts.has(service.id!);
       const cols = Math.max(3, Math.ceil(Math.sqrt(services.length)));
       const position: ServicePosition = service.position ?? {
         serviceId: service.id!,
@@ -488,6 +497,7 @@ function DashboardFlow(props: DashboardCanvasProps) {
         y: 80 + Math.floor(index / cols) * (NODE_HEIGHT + 70),
       };
       const children = services.filter((child) => child.position?.parentId === service.id);
+      const isContainer = children.length > 0;
       const minContainerWidth = Math.max(
         DEFAULT_CONTAINER_WIDTH,
         ...children.map((child) => (child.position?.x ?? 0) + NODE_WIDTH + 24),
@@ -514,37 +524,49 @@ function DashboardFlow(props: DashboardCanvasProps) {
           isContainer,
           minContainerWidth,
           minContainerHeight,
-          targetPorts: [...(portsByTarget.get(service.id!) ?? [])].sort((a, b) => a - b),
+          targetPorts: portsByTarget.get(service.id!) ?? NO_PORTS,
           onOpen: openNode,
           onResizeEnd: handleResizeEnd,
         },
       } satisfies ServiceFlowNode;
     });
-  }, [services, links, openNode, handleResizeEnd]);
+  }, [services, portsByTarget, openNode, handleResizeEnd]);
   const routedEdges = useMemo(() => toFlowEdges(links, services), [links, services]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<ServiceFlowNode>(flowNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(routedEdges);
 
-  useEffect(() => setNodes(flowNodes), [flowNodes, setNodes]);
+  useLayoutEffect(() => {
+    setNodes((current) => {
+      if (!current.length) return flowNodes;
+
+      // Replacing measured nodes during a status poll hides them and drops their handles.
+      const byId = new Map(current.map((node) => [node.id, node]));
+
+      return flowNodes.map((node) => {
+        const previous = byId.get(node.id);
+
+        return previous
+          ? { ...node, selected: previous.selected, measured: previous.measured }
+          : node;
+      });
+    });
+  }, [flowNodes, setNodes]);
   useEffect(() => setEdges(routedEdges), [routedEdges, setEdges]);
   useEffect(() => {
-    if (initialFitDone.current || services.length === 0 || !nodesInitialized) return;
+    if (initialFitDone || loading || services.length === 0 || !nodesInitialized) return;
 
     const frame = requestAnimationFrame(() => {
-      void fitView({ padding: 0.18, maxZoom: 1, duration: 0 });
-      initialFitDone.current = true;
+      void fitView(FIT_VIEW_OPTIONS).then(() => setInitialFitDone(true));
     });
 
     return () => cancelAnimationFrame(frame);
-  }, [fitView, nodesInitialized, services.length]);
+  }, [fitView, initialFitDone, loading, nodesInitialized, services.length]);
   useEffect(() => {
     localStorage.setItem("dockdash.snapToGrid", String(snapToGrid));
   }, [snapToGrid]);
 
-  const selectedService = services.find(
-    (service) => nodes.find((node) => node.id === service.id)?.selected,
-  );
+  const selectedService = nodes.find((node) => node.selected)?.data.service;
   const servicesOnline = services.filter((service) => service.status === ServiceStatus.UP).length;
   const servicesWithUpdates = allServices.filter((service) => service.metadata?.hasUpdate);
 
@@ -715,7 +737,10 @@ function DashboardFlow(props: DashboardCanvasProps) {
         </div>
       </div>
 
-      <div className="flow-dashboard-canvas">
+      <div
+        className="flow-dashboard-canvas"
+        aria-busy={loading || (services.length > 0 && !initialFitDone)}
+      >
         <div className="absolute inset-0">
           <ReactFlow<ServiceFlowNode, ServiceFlowEdge>
             nodes={nodes}
@@ -750,7 +775,11 @@ function DashboardFlow(props: DashboardCanvasProps) {
               size={1.2}
               color="var(--border-color)"
             />
-            <Controls position="bottom-left" showInteractive={false} />
+            <Controls
+              position="bottom-left"
+              showInteractive={false}
+              fitViewOptions={FIT_VIEW_OPTIONS}
+            />
             <MiniMap
               position="bottom-right"
               pannable

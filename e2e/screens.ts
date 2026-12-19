@@ -6,12 +6,13 @@ import { expect } from "./fixtures.js";
 export async function openDashboard(page: Page) {
   await page.goto("/");
   await expect(page.locator("[data-service-id]")).toHaveCount(6);
+  await expect(page.locator(".flow-dashboard-canvas")).toHaveAttribute("aria-busy", "false");
   await page.getByRole("button", { name: "Fit View" }).click();
   await expect(page.locator(".react-flow__edge")).toHaveCount(5);
 }
 
 export async function openService(page: Page, id: string = IDS.traefik) {
-  await page.goto("/");
+  await openDashboard(page);
   await page.locator(`[data-service-id="${id}"]`).dblclick();
   await expect(page.locator("[data-drawer]")).toBeVisible();
   await expect(page.getByText("Health History", { exact: true })).toBeVisible();
