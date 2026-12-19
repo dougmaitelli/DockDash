@@ -8,7 +8,12 @@ vi.mock("@server/lib/logService.js", () => ({ logger: { debug: vi.fn(), warn } }
 
 const { scanTagPages } = await import("@server/services/registry/tagScan.js");
 const first = "https://registry.example/v2/app/tags/list?n=1000";
-const parse = (data: unknown) => data as { tags: string[]; next?: string };
+const source = {
+  firstUrl: first,
+  headers: {},
+  parsePage: (data: unknown) => data as { tags: string[]; next?: string },
+};
+const authenticated = { ...source, headers: { Authorization: "Bearer secret" } };
 
 beforeEach(() => {
   get.mockReset();
@@ -23,7 +28,7 @@ describe("registry pagination", () => {
       status: 200,
       data: { tags: ["v2.0"], next: `${first}&page=${++page}` },
     }));
-    expect(await scanTagPages(first, {}, parse)).toEqual({ tags: ["v2.0"], complete: false });
+    expect(await scanTagPages(source)).toEqual({ tags: ["v2.0"], complete: false });
     expect(get).toHaveBeenCalledTimes(50);
   });
 
@@ -36,7 +41,7 @@ describe("registry pagination", () => {
         config: { headers: { Authorization: secret } },
       }),
     );
-    expect(await scanTagPages(first, { Authorization: secret }, parse)).toMatchObject({
+    expect(await scanTagPages({ ...source, headers: { Authorization: secret } })).toMatchObject({
       complete: false,
       failed: true,
     });
@@ -48,7 +53,7 @@ describe("registry pagination", () => {
     "rejects an unsafe next link: %s",
     async (next) => {
       get.mockResolvedValueOnce({ status: 200, data: { tags: [], next } });
-      expect(await scanTagPages(first, { Authorization: "Bearer secret" }, parse)).toMatchObject({
+      expect(await scanTagPages(authenticated)).toMatchObject({
         complete: false,
         failed: true,
       });
@@ -61,7 +66,7 @@ describe("registry pagination", () => {
       status: 302,
       headers: { location: "https://other.example/v2/app/tags/list" },
     });
-    expect(await scanTagPages(first, { Authorization: "Bearer secret" }, parse)).toMatchObject({
+    expect(await scanTagPages(authenticated)).toMatchObject({
       failed: true,
     });
     expect(get).toHaveBeenCalledOnce();
@@ -71,7 +76,7 @@ describe("registry pagination", () => {
     let hop = 0;
 
     get.mockImplementation(async () => ({ status: 307, headers: { location: `?hop=${++hop}` } }));
-    expect(await scanTagPages(first, {}, parse)).toMatchObject({ complete: false, failed: true });
+    expect(await scanTagPages(source)).toMatchObject({ complete: false, failed: true });
     expect(get).toHaveBeenCalledTimes(6);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("REDIRECT_LIMIT"));
   });
@@ -80,13 +85,13 @@ describe("registry pagination", () => {
     get
       .mockResolvedValueOnce({ status: 302, headers: { location: "?canonical=1" } })
       .mockResolvedValueOnce({ status: 200, data: { tags: ["v1.0"] } });
-    expect(await scanTagPages(first, {}, parse)).toEqual({ tags: ["v1.0"], complete: true });
+    expect(await scanTagPages(source)).toEqual({ tags: ["v1.0"], complete: true });
     expect(get).toHaveBeenCalledTimes(2);
   });
 
   it("stops a repeated cursor", async () => {
     get.mockResolvedValue({ status: 200, data: { tags: [], next: first } });
-    expect(await scanTagPages(first, {}, parse)).toMatchObject({ failed: true });
+    expect(await scanTagPages(source)).toMatchObject({ failed: true });
     expect(get).toHaveBeenCalledOnce();
   });
 });

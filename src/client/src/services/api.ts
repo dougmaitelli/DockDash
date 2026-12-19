@@ -3,6 +3,7 @@ import type { ZodType } from "zod";
 
 import type { ContainerAction } from "@shared";
 import type {
+  ApplyComposeUpdate,
   AssignServiceLabelsRequest,
   CreateLinkRequest,
   CreateServiceRequest,
@@ -19,6 +20,7 @@ import {
   authStateResponseSchema,
   changelogResponseSchema,
   checkAllServicesResponseSchema,
+  composePinSchema,
   containerStatsResponseSchema,
   dashboardConfigResponseSchema,
   dashboardDataResponseSchema,
@@ -115,6 +117,13 @@ export const serviceApi = {
       api.get(`/services/${id}/resource-history`, { params: { days, buckets } }),
       resourceHistoryResponseSchema,
     ),
+  getComposePin: (id: string, signal: AbortSignal) =>
+    validated(
+      api.get(`/services/${encodeURIComponent(id)}/compose`, { signal }),
+      composePinSchema.nullable(),
+    ),
+  applyComposePin: (id: string, body: ApplyComposeUpdate) =>
+    validated(api.patch(`/services/${encodeURIComponent(id)}/compose`, body), composePinSchema),
   getChangelog: (id: string) =>
     validated(api.get(`/services/${id}/changelog`), changelogResponseSchema),
   addToDashboard: (id: string) =>

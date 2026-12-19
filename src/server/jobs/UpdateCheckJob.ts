@@ -16,11 +16,12 @@ export class UpdateCheckJob extends BackgroundJob {
     const controller = new AbortController();
 
     this.active = controller;
+    const expiresAt = performance.now() + UPDATE_SCAN_TIMEOUT_MS;
     const deadline = setTimeout(() => controller.abort(), UPDATE_SCAN_TIMEOUT_MS);
 
     try {
       logger.info("Update check: starting…");
-      await updateCheckerService.checkAllServicesForUpdates(controller.signal);
+      await updateCheckerService.checkAllServicesForUpdates(controller.signal, expiresAt);
       logger.info(controller.signal.aborted ? "Update check: cancelled" : "Update check: done");
     } finally {
       clearTimeout(deadline);

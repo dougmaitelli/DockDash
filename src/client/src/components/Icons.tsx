@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Container,
   File,
+  FilePenLine,
   Folder,
   Globe,
   LayoutGrid,
@@ -47,5 +48,6 @@ export const Icons = {
   Globe,
   Folder,
   File,
+  FilePenLine,
   ChevronUp,
 };

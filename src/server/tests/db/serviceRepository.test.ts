@@ -285,6 +285,60 @@ describe("updateServiceMetadata", () => {
     expect(result.metadata?.latestVersion).toBe("v2.0");
   });
 
+  it.each([
+    { image: "worker" },
+    { imageTag: "1.1" },
+    { imageDigest: "new" },
+    { imageTag: undefined },
+  ])("invalidates a registry result on identity change %j", (patch) => {
+    const identity = { image: "web", imageTag: "1.0", imageDigest: "old" };
+    const svc = svcRepo.saveService({ name: "web", host: "h", metadata: identity });
+    const checked = {
+      hasUpdate: true,
+      currentVersion: "1.0.1",
+      latestVersion: "2.0",
+      latestDigest: "target",
+      versionRetryAt: 1234567890,
+      updateCheckedAt: "2026-08-01T00:00:00Z",
+    };
+
+    svcRepo.updateServiceMetadata(svc.id!, checked);
+    svcRepo.updateServiceMetadata(svc.id!, { ...identity, containerId: "new-container" });
+    expect(svcRepo.getService(svc.id!)?.metadata).toMatchObject(checked);
+    svcRepo.updateServiceMetadata(svc.id!, patch);
+    const metadata = svcRepo.getService(svc.id!)?.metadata;
+
+    expect(metadata?.hasUpdate).toBe(false);
+    expect(metadata).not.toHaveProperty("latestVersion");
+    expect(metadata).not.toHaveProperty("currentVersion");
+    expect(metadata).not.toHaveProperty("latestDigest");
+    expect(metadata).not.toHaveProperty("versionRetryAt");
+    expect(metadata).not.toHaveProperty("updateCheckedAt");
+  });
+
+  it("retains the resolved release after deploying the checked floating image", () => {
+    const svc = svcRepo.saveService({
+      name: "web",
+      host: "h",
+      metadata: { image: "web", imageTag: "latest", imageDigest: "old" },
+    });
+
+    svcRepo.updateServiceMetadata(svc.id, {
+      hasUpdate: true,
+      currentVersion: "1.0",
+      latestVersion: "1.1",
+      latestDigest: "new",
+    });
+    svcRepo.updateServiceMetadata(svc.id, { imageDigest: "new" });
+    expect(svcRepo.getService(svc.id)?.metadata).toEqual({
+      image: "web",
+      imageTag: "latest",
+      imageDigest: "new",
+      currentVersion: "1.1",
+      hasUpdate: false,
+    });
+  });
+
   it("is a no-op for a non-existent service", () => {
     expect(() => svcRepo.updateServiceMetadata("nonexistent", { hasUpdate: true })).not.toThrow();
   });
@@ -613,8 +667,10 @@ describe("getServiceStatuses", () => {
       host: "h",
       ports: [],
       source: ServiceSource.DOCKER,
-      metadata: { imageTag: "v1.0", hasUpdate: true, latestVersion: "v2.0" },
+      metadata: { imageTag: "v1.0" },
     });
+
+    svcRepo.updateServiceMetadata(svc.id!, { hasUpdate: true, latestVersion: "v2.0" });
 
     svcRepo.updateServiceStatus(svc.id!, ServiceStatus.UP);
 
@@ -628,7 +684,7 @@ describe("getServiceStatuses", () => {
   });
 
   it("projects only status-relevant metadata", () => {
-    svcRepo.saveService({
+    const svc = svcRepo.saveService({
       name: "s",
       host: "h",
       ports: [],
@@ -636,18 +692,21 @@ describe("getServiceStatuses", () => {
       metadata: {
         containerId: "container-id",
         imageTag: "v1",
-        hasUpdate: false,
-        latestVersion: "v1",
       },
     });
 
+    const update = {
+      hasUpdate: true,
+      currentVersion: "v1.1",
+      latestVersion: "v1.2",
+      latestDigest: "sha256:new",
+    };
+
+    svcRepo.updateServiceMetadata(svc.id!, update);
+
     const [status] = svcRepo.getServiceStatuses();
 
-    expect(status.metadata).toEqual({
-      imageTag: "v1",
-      hasUpdate: false,
-      latestVersion: "v1",
-    });
+    expect(status.metadata).toEqual({ imageTag: "v1", ...update });
     expect(status.metadata).not.toHaveProperty("containerId");
   });
 });

@@ -15,12 +15,35 @@ export interface ImageRef {
   tag: string;
 }
 
-export interface TagScanResult {
-  tags: string[];
+export interface ScanStatus {
   complete: boolean;
   failed?: boolean;
 }
 
+export interface TagScanResult extends ScanStatus {
+  tags: string[];
+}
+
+export interface ManifestTag {
+  name: string;
+  digest?: string;
+}
+
+export interface TagPages<T> {
+  firstUrl: string;
+  headers: Record<string, string>;
+  parsePage(
+    data: unknown,
+    headers: Record<string, unknown>,
+    url: URL,
+  ): { tags: Iterable<T>; next?: string };
+}
+
 export interface RegistryProvider {
   scanRepositoryTags(ref: ImageRef, prefix: string, signal?: AbortSignal): Promise<TagScanResult>;
+  resolveDigestVersions(
+    ref: ImageRef,
+    digests: readonly string[],
+    signal: AbortSignal,
+  ): Promise<Map<string, string>>;
 }

@@ -47,9 +47,6 @@ const serviceMetadataSchema = z
     image: z.string().optional(),
     imageTag: z.string().optional(),
     imageDigest: z.string().optional(),
-    hasUpdate: z.boolean().optional(),
-    latestVersion: z.string().optional(),
-    updateCheckedAt: z.string().optional(),
   })
   .strict();
 
@@ -65,6 +62,14 @@ export const createServiceRequestSchema = z
     labels: serviceLabels.optional(),
   })
   .strict();
+
+export const applyComposeUpdateSchema = z
+  .object({
+    revision: z.string().regex(/^[a-f0-9]{64}$/),
+    expectedVersion: z.string().min(1).max(128),
+  })
+  .strict();
+export type ApplyComposeUpdate = z.infer<typeof applyComposeUpdateSchema>;
 
 export const updateServiceRequestSchema = z
   .object({

@@ -115,11 +115,14 @@ test("discovery imports a service through the real API", async ({ page, request 
   await page.getByRole("button", { name: "Scan Docker", exact: true }).click();
 
   await expect(page.getByText("Found 5 containers")).toBeVisible();
+  await expect(page.getByText("traefik", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("worker", { exact: true })).toBeVisible();
   await screenshot(page, "discovery-results.png", true);
 
   await page.getByRole("button", { name: "Import", exact: true }).click();
 
   await expect(page.getByText("0 not monitored")).toBeVisible();
+  await expect(page.getByText("worker", { exact: true })).toHaveCount(0);
 
   const services = await (await request.get("/api/services")).json();
 
@@ -128,12 +131,14 @@ test("discovery imports a service through the real API", async ({ page, request 
   await page.getByRole("button", { name: "Scan Kubernetes", exact: true }).click();
 
   await expect(page.getByText("Discovered 3 Kubernetes containers", { exact: true })).toBeVisible();
+  await expect(page.getByText("grafana", { exact: true })).toHaveCount(0);
   await expect(page.getByText("kube-agent", { exact: true })).toBeVisible();
   await screenshot(page, "kubernetes-discovery-results.png", true);
 
   await page.getByRole("button", { name: "Import", exact: true }).click();
 
   await expect(page.getByRole("button", { name: "Import", exact: true })).toHaveCount(0);
+  await expect(page.getByText("kube-agent", { exact: true })).toHaveCount(0);
 
   const imported = await (await request.get("/api/services")).json();
 
@@ -155,6 +160,23 @@ test("discovery imports a service through the real API", async ({ page, request 
   await page.reload();
 
   await expect(page.locator("tbody tr")).toHaveCount(8);
+});
+
+test("network discovery hides imported services on subsequent scans", async ({ page }) => {
+  await page.goto("/discover");
+  const scan = page.getByRole("button", { name: "Scan Network" });
+  const printer = page.getByText("printer", { exact: true });
+
+  await scan.click();
+  await expect(printer).toBeVisible();
+  await page.getByRole("button", { name: "Import All (1)" }).click();
+  await expect(printer).toHaveCount(0);
+
+  await page.reload();
+  await scan.click();
+  await expect(page.getByText("0 not monitored")).toBeVisible();
+  await expect(printer).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Import/ })).toHaveCount(0);
 });
 
 test("empty discovery and CIDR validation", async ({ page, request }) => {

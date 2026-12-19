@@ -9,11 +9,6 @@ describe("server i18n", () => {
     expect(i18next.options.fallbackLng).toEqual(["en"]);
   });
 
-  it("registers the English and Brazilian Portuguese resources", () => {
-    expect(i18next.hasResourceBundle("en", "translation")).toBe(true);
-    expect(i18next.hasResourceBundle("pt-BR", "translation")).toBe(true);
-  });
-
   it("translates using an explicit language override", () => {
     expect(t("notifications.updateAvailable", undefined, "en")).toBe("⚠️ Update Available");
     expect(t("notifications.updateAvailable", undefined, "pt-BR")).toBe(
@@ -22,7 +17,7 @@ describe("server i18n", () => {
   });
 
   it("falls back to English for an unsupported language", () => {
-    expect(t("notifications.testTitle", undefined, "fr")).toBe("Test Notification");
+    expect(t("notifications.testTitle", undefined, "zxx")).toBe("Test Notification");
   });
 
   it("interpolates variables without escaping their values", () => {

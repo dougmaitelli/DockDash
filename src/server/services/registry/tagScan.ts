@@ -2,44 +2,70 @@ import axios from "axios";
 
 import { httpErrorSummary, HttpFailureCode, HttpOperationError } from "../../lib/httpRequest.js";
 import { logger } from "../../lib/logService.js";
+import type { ParsedTag } from "../../lib/tagParser.js";
 import { TagParser } from "../../lib/tagParser.js";
-import type { TagScanResult } from "./types.js";
+import type { ManifestTag, ScanStatus, TagPages, TagScanResult } from "./types.js";
 import { REQUEST_TIMEOUT } from "./types.js";
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
 
-interface Page {
-  tags: string[];
-  next?: string;
+const MAX_PAGES = 50;
+
+function isUpdate(tag: string, current: ParsedTag): boolean {
+  const candidate = TagParser.extractSemVer(tag);
+
+  return (
+    candidate !== null &&
+    TagParser.sameFamily(candidate, current) &&
+    TagParser.compareSemVer(candidate, current) > 0
+  );
 }
 
 export function containsUpdate(tags: string[], runningTag: string): boolean {
   const current = TagParser.extractSemVer(runningTag);
 
-  if (!current) return false;
-
-  return tags.some((tag) => {
-    const candidate = TagParser.extractSemVer(tag);
-
-    return (
-      candidate &&
-      TagParser.sameFamily(candidate, current) &&
-      TagParser.compareSemVer(candidate, current) > 0
-    );
-  });
+  return current !== null && tags.some((tag) => isUpdate(tag, current));
 }
-
-const MAX_PAGES = 50;
 
 /** Only recent-first providers pass a running tag to enable early exit. */
 export async function scanTagPages(
-  firstUrl: string,
-  headers: Record<string, string>,
-  parsePage: (data: unknown, headers: Record<string, unknown>, url: URL) => Page,
+  source: TagPages<string | ManifestTag>,
   runningTag?: string,
   signal?: AbortSignal,
+  maxPages = MAX_PAGES,
 ): Promise<TagScanResult> {
+  const tags = new Set<string>();
+  const current = runningTag && TagParser.extractSemVer(runningTag);
+  const status = await scanPages(
+    source,
+    maxPages,
+    (page) => {
+      let found = false;
+
+      for (const entry of page) {
+        const name = typeof entry === "string" ? entry : entry.name;
+
+        tags.add(name);
+
+        if (current && !found && isUpdate(name, current)) found = true;
+      }
+
+      return found;
+    },
+    signal,
+  );
+
+  return { ...status, tags: [...tags] };
+}
+
+/** The consumer returns true when further pages are unnecessary. */
+export async function scanPages<T>(
+  { firstUrl, headers, parsePage }: TagPages<T>,
+  maxPages: number,
+  consume: (page: Iterable<T>) => boolean,
+  signal?: AbortSignal,
+): Promise<ScanStatus> {
   const first = new URL(firstUrl);
   const validUrl = (value: string, base: string, code: HttpFailureCode) => {
     let url: URL;
@@ -65,10 +91,9 @@ export async function scanTagPages(
     return url.toString();
   };
   let cursor = first.toString();
-  const tags = new Set<string>();
   const visited = new Set<string>();
 
-  for (let page = 1; page <= MAX_PAGES; page++) {
+  for (let page = 1; page <= maxPages; page++) {
     try {
       logger.debug(`Registry scan: ${first.host}${first.pathname}, page ${page}`);
       let response;
@@ -107,16 +132,9 @@ export async function scanTagPages(
 
       const result = parsePage(response.data, response.headers ?? {}, new URL(cursor));
 
-      for (const tag of result.tags) tags.add(tag);
+      const done = consume(result.tags);
 
-      if (!result.next) {
-        logger.debug(`Registry scan: complete ${first.host}${first.pathname}, ${tags.size} tags`);
-
-        return { tags: [...tags], complete: true };
-      }
-
-      if (runningTag && containsUpdate(result.tags, runningTag))
-        return { tags: [...tags], complete: false };
+      if (!result.next || done) return { complete: !result.next };
 
       cursor = validUrl(result.next, cursor, HttpFailureCode.INVALID_PAGINATION_URL);
     } catch (error) {
@@ -124,11 +142,11 @@ export async function scanTagPages(
         `Registry scan: incomplete ${first.host}${first.pathname} — ${httpErrorSummary(error)}`,
       );
 
-      return { tags: [...tags], complete: false, failed: true };
+      return { complete: false, failed: true };
     }
   }
 
-  logger.debug(`Registry scan: reached ${MAX_PAGES}-page limit for ${first.host}${first.pathname}`);
+  logger.debug(`Registry scan: reached ${maxPages}-page limit for ${first.host}${first.pathname}`);
 
-  return { tags: [...tags], complete: false };
+  return { complete: false };
 }

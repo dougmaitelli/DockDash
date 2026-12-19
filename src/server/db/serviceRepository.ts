@@ -133,10 +133,33 @@ export class ServiceRepository {
 
     if (!service) return;
 
+    const metadata = { ...service.metadata, ...patch };
+
+    // Compare against the current row, not the health job's pre-inspection snapshot.
+    if (
+      metadata.image !== service.metadata?.image ||
+      metadata.imageTag !== service.metadata?.imageTag ||
+      metadata.imageDigest !== service.metadata?.imageDigest
+    ) {
+      // A redeploy of the checked digest makes its release the running version.
+      metadata.currentVersion =
+        metadata.image === service.metadata?.image &&
+        metadata.imageTag === service.metadata?.imageTag &&
+        metadata.imageDigest &&
+        metadata.imageDigest === service.metadata?.latestDigest
+          ? service.metadata.latestVersion
+          : undefined;
+      metadata.hasUpdate = false;
+      delete metadata.latestDigest;
+      delete metadata.latestVersion;
+      delete metadata.versionRetryAt;
+      delete metadata.updateCheckedAt;
+    }
+
     orm
       .update(services)
       .set({
-        metadata: { ...(service.metadata ?? {}), ...patch },
+        metadata,
         updatedAt: new Date().toISOString(),
       })
       .where(eq(services.id, id))
@@ -445,8 +468,10 @@ export class ServiceRepository {
         status: row.status,
         metadata: {
           imageTag: row.metadata?.imageTag,
+          currentVersion: row.metadata?.currentVersion,
           hasUpdate: row.metadata?.hasUpdate,
           latestVersion: row.metadata?.latestVersion,
+          latestDigest: row.metadata?.latestDigest,
         },
       }));
   }

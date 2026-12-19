@@ -1,12 +1,8 @@
-import Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
-import path from "path";
 import { v4 as uuidv4 } from "uuid";
 
 import { ServiceSource, ServiceStatus } from "@shared";
 
-import { overrideConnection, sqlite } from "../../db/connection.js";
+import { sqlite } from "../../db/connection.js";
 import { serviceRepository } from "../../db/serviceRepository.js";
 import { DockerRuntime } from "../containerRuntime/dockerRuntime.js";
 import { MOCK_CONTAINER_IDS, MOCK_CONTAINERS } from "./mockDockerRuntime.js";
@@ -29,7 +25,9 @@ function vary(base: number, variance: number, timeMs: number, phase: number): nu
   return Math.max(0, Math.min(100, Math.round((base + trend + noise) * 10) / 10));
 }
 
-function seedMockDatabase(): void {
+export function setupMockDatabase(): void {
+  if (!sqlite.memory) throw new Error("Refusing to seed a persistent database in mock mode");
+
   // -----------------------------------------------------------------------
   // Services + dashboard positions
   // -----------------------------------------------------------------------
@@ -118,15 +116,4 @@ function seedMockDatabase(): void {
       }
     }
   })();
-}
-
-export function setupMockDatabase(): void {
-  const inMemorySqlite = new Database(":memory:");
-
-  inMemorySqlite.pragma("journal_mode = WAL");
-  inMemorySqlite.pragma("foreign_keys = ON");
-  migrate(drizzle(inMemorySqlite), { migrationsFolder: path.join(process.cwd(), "drizzle") });
-
-  overrideConnection(inMemorySqlite);
-  seedMockDatabase();
 }

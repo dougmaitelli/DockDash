@@ -124,7 +124,6 @@
     "notMonitored": "{{count}} não monitorados",
     "tagDocker": "Docker",
     "tagNetwork": "Rede",
-    "monitored": "Monitorado",
     "importOne": "Importar",
     "toastDockerDone": "{{count}} contêineres Docker descobertos",
     "toastDockerFailed": "Falha na varredura Docker: {{message}}",
@@ -145,6 +144,14 @@
     "notificationsTest": "Enviar Teste",
     "notificationsTestSent": "Enviado!",
     "notificationsTestFailed": "Falhou"
+  },
+  "composePin": {
+    "apply": "Atualizar",
+    "filePolicy": "Arquivo não salvo: não foi possível preservar as permissões ou os atributos estendidos. Use sua ferramenta de implantação para atualizá-lo.",
+    "retry": "Consulta ao Compose indisponível. Tentar novamente",
+    "saved": "Versão fixada no Compose · reimplante para aplicar",
+    "failed": "Atualização não salva. Verifique o arquivo Compose e as permissões de escrita.",
+    "hint": "Fixar {{target}} em {{file}} sem reimplantar"
   },
   "drawer": {
     "tabs": {

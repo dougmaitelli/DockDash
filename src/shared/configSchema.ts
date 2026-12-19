@@ -15,6 +15,7 @@ export type SchemaEntry =
 
 // prettier-ignore
 export const CONFIG_SCHEMA = {
+  composeRoot:              { env: "COMPOSE_STACKS_PATH",       type: "string",         default: null,                 showOnUi: true },
   appRepo:                  { env: "APP_REPO",                  type: "string",         default: null                  },
   appVersion:               { env: "APP_VERSION",               type: "string",         default: "dev"                 },
   locale:                   { env: "LOCALE",                    type: "string",         default: "en"                  },

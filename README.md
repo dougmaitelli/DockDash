@@ -46,7 +46,7 @@ This makes version pinning the expected workflow rather than an obstacle. You de
 ## Features
 
 - **Semantic-version-aware updates** — compares a pinned image tag with compatible registry tags and reports the actual version transition
-- **Changelogs for available versions** — resolves the source repository and displays the matching GitHub release notes before you upgrade
+- **Changelogs for available versions** — displays matching GitHub release notes before you upgrade. For public GHCR images, DockDash checks the package’s linked repository or, for unlinked packages, the image’s BuildKit provenance. If neither identifies the repository, it tries the image’s source label or name.
 - **Digest fallback for floating tags** — still detects changes to `latest`, `stable`, `dev`, and other non-version tags
 - **Update notifications** — sends current-to-latest version details through any notification platform supported by Apprise
 - **Multi-host Docker discovery** — scans one or more optionally named local or remote Docker daemons and imports containers and their exposed ports as services
@@ -130,6 +130,8 @@ docker compose up -d --build
 ```
 
 The UI is available at `http://localhost:3001`.
+
+**Optional:** [Enable Compose tag updates](docs/concepts/update-monitoring.md#apply-an-update-to-a-compose-file) to write a detected image tag to your Compose file from the UI. DockDash does not pull the image or redeploy the stack.
 
 ## Security
 

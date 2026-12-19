@@ -1,6 +1,7 @@
+import { registryClient } from "@server/services/registryClient.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mockAxios = vi.hoisted(() => ({ get: vi.fn() }));
+const mockAxios = vi.hoisted(() => ({ get: vi.fn(), head: vi.fn() }));
 const mockConfig = vi.hoisted(() => ({ githubToken: undefined as string | undefined }));
 
 vi.mock("axios", () => ({ default: mockAxios }));
@@ -37,6 +38,60 @@ describe("GhcrProvider.scanRepositoryTags", () => {
     expect(mockAxios.get).not.toHaveBeenCalledWith(
       expect.stringContaining("api.github.com"),
       expect.any(Object),
+    );
+  });
+
+  it("matches only tags grouped under the requested Packages manifest names", async () => {
+    const running = `sha256:${"1".repeat(64)}`;
+    const target = `sha256:${"2".repeat(64)}`;
+
+    mockConfig.githubToken = "ghp_token";
+    mockAxios.get.mockResolvedValueOnce({
+      status: 200,
+      data: [
+        { name: target, metadata: { container: { tags: ["latest", "v2.1", "v2.1.4"] } } },
+        { name: running, metadata: { container: { tags: ["2.1.3"] } } },
+        { metadata: { container: { tags: ["v9.9.9"] } } },
+      ],
+    });
+
+    expect(
+      await registryClient.resolveDigestVersions({ ...ref, tag: "latest" }, [running, target]),
+    ).toEqual(
+      new Map([
+        [running, "2.1.3"],
+        [target, "v2.1.4"],
+      ]),
+    );
+    expect(mockAxios.get).toHaveBeenCalledOnce();
+  });
+
+  it("retains partial Packages matches while probing the Registry v2 fallback", async () => {
+    const running = `sha256:${"1".repeat(64)}`;
+    const target = `sha256:${"2".repeat(64)}`;
+    const page = Array.from({ length: 100 }, () => ({
+      name: running,
+      metadata: { container: { tags: ["release-1.2.3"] } },
+    }));
+
+    mockConfig.githubToken = "ghp_token";
+    mockAxios.get
+      .mockResolvedValueOnce({ status: 200, data: page })
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({ status: 404 })
+      .mockResolvedValueOnce({ status: 200, data: { tags: ["v1.2.4"] } });
+    mockAxios.head.mockResolvedValueOnce({
+      status: 200,
+      headers: { "docker-content-digest": target },
+    });
+
+    expect(
+      await registryClient.resolveDigestVersions({ ...ref, tag: "latest" }, [running, target]),
+    ).toEqual(
+      new Map([
+        [running, "release-1.2.3"],
+        [target, "v1.2.4"],
+      ]),
     );
   });
 

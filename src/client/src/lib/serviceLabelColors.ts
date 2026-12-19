@@ -34,7 +34,7 @@ export function getServiceLabelColorStyle(label: string): ServiceLabelColorStyle
 
   return {
     "--service-label-color": color,
-    color: "color-mix(in oklch, var(--service-label-color) 75%, var(--foreground))",
+    color: "color-mix(in oklch, var(--service-label-color) 75%, var(--service-label-foreground))",
     backgroundColor: "color-mix(in srgb, var(--service-label-color) 16%, transparent)",
     borderColor: "color-mix(in srgb, var(--service-label-color) 45%, transparent)",
   };

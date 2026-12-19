@@ -1,3 +1,5 @@
+import { formatImageDigest } from "@shared";
+
 import { serviceRepository } from "../db/serviceRepository.js";
 import { t } from "../i18n/index.js";
 import { DOCKER_LATEST_TAG } from "../lib/constants.js";
@@ -7,7 +9,11 @@ import { changelogService } from "./changelogService.js";
 import { ConcurrentService } from "./ConcurrentService.js";
 import { containerRuntimeService } from "./containerRuntime/containerRuntimeService.js";
 import { notificationService } from "./notificationService.js";
-import { registryClient } from "./registryClient.js";
+import { type ImageRef, registryClient } from "./registryClient.js";
+
+const VERSION_RETRY_MS = 15 * 60_000;
+const ENRICHMENT_BUDGET_MS = 30_000;
+const PUBLISH_RESERVE_MS = 5_000;
 
 type Service = ReturnType<typeof serviceRepository.getServices>[number];
 type UpdateNotice = {
@@ -19,16 +25,19 @@ type UpdateNotice = {
 
 type CollectedCheck = {
   service: Service;
+  ref: ImageRef;
+  versionRetryAt?: number;
   hasUpdate: boolean;
   currentVersion?: string;
   latestVersion?: string;
+  latestDigest?: string;
   releaseUrl?: string;
 };
 
 export class UpdateCheckerService extends ConcurrentService {
   protected readonly concurrencyLimit = 5;
 
-  async checkAllServicesForUpdates(signal?: AbortSignal): Promise<void> {
+  async checkAllServicesForUpdates(signal?: AbortSignal, expiresAt = Infinity): Promise<void> {
     const services = serviceRepository.getServices();
     const containerServices = services.filter((service) =>
       containerRuntimeService.isContainer(service),
@@ -40,6 +49,10 @@ export class UpdateCheckerService extends ConcurrentService {
 
     if (signal?.aborted) return;
 
+    await this.enrichUpdates(results, expiresAt, signal);
+
+    if (signal?.aborted) return;
+
     // All registry and release-link requests have settled. Compare and publish
     // synchronously, so no worker writes status while another is still scanning.
     const newUpdates: UpdateNotice[] = [];
@@ -47,7 +60,7 @@ export class UpdateCheckerService extends ConcurrentService {
     for (const check of results) {
       if (!check) continue;
 
-      const { service, hasUpdate, currentVersion, latestVersion, releaseUrl } = check;
+      const { service, hasUpdate, currentVersion, latestVersion, latestDigest, releaseUrl } = check;
       const current = serviceRepository.getService(service.id!);
 
       if (
@@ -63,12 +76,22 @@ export class UpdateCheckerService extends ConcurrentService {
 
       serviceRepository.updateServiceMetadata(service.id!, {
         hasUpdate,
-        ...(latestVersion !== undefined ? { latestVersion } : {}),
+        currentVersion,
+        latestVersion,
+        latestDigest,
+        versionRetryAt: check.versionRetryAt,
         updateCheckedAt: new Date().toISOString(),
       });
 
-      if (hasUpdate && !previousHasUpdate && currentVersion && latestVersion) {
-        newUpdates.push({ name: current.name, currentVersion, latestVersion, releaseUrl });
+      if (hasUpdate && !previousHasUpdate) {
+        newUpdates.push({
+          name: current.name,
+          currentVersion: latestDigest
+            ? formatImageDigest(current.metadata.imageDigest!)
+            : current.metadata.imageTag!,
+          latestVersion: latestDigest ? formatImageDigest(latestDigest) : latestVersion!,
+          releaseUrl,
+        });
       }
     }
 
@@ -88,22 +111,102 @@ export class UpdateCheckerService extends ConcurrentService {
     notificationService.notify(title, body, "warning").catch(() => {});
   }
 
+  private async enrichUpdates(
+    results: (CollectedCheck | null)[],
+    expiresAt: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const now = Date.now();
+    const pending = results.filter((check): check is CollectedCheck => {
+      if (!check?.hasUpdate) return false;
+
+      if (check.latestDigest && (!check.latestVersion || !check.currentVersion)) {
+        return (check.versionRetryAt ?? 0) <= now;
+      }
+
+      return !check.service.metadata?.hasUpdate && notificationService.configured;
+    });
+
+    if (!pending.length) return;
+
+    // A slow registry must not occupy the detection workers or cancel the whole scan.
+    // Give previously skipped services priority over repeated misses.
+    pending.sort((a, b) => (a.versionRetryAt ?? 0) - (b.versionRetryAt ?? 0));
+    const budget = Math.min(
+      ENRICHMENT_BUDGET_MS,
+      expiresAt - performance.now() - PUBLISH_RESERVE_MS,
+    );
+
+    if (budget <= 0) return;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), budget);
+    const lookup = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+
+    try {
+      await this.mapWithConcurrency(pending, (check) => this.enrichUpdate(check, lookup));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async enrichUpdate(check: CollectedCheck, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
+
+    const { service, latestDigest } = check;
+
+    if (latestDigest && (!check.latestVersion || !check.currentVersion)) {
+      const running = service.metadata!.imageDigest!;
+      const missing: string[] = [];
+
+      if (!check.latestVersion) missing.push(latestDigest);
+
+      if (!check.currentVersion) missing.push(running);
+
+      const versions = await registryClient.resolveDigestVersions(check.ref, missing, signal);
+
+      check.latestVersion ??= versions.get(latestDigest);
+      check.currentVersion ??= versions.get(running);
+      check.versionRetryAt =
+        check.latestVersion && check.currentVersion ? undefined : Date.now() + VERSION_RETRY_MS;
+    }
+
+    if (
+      signal.aborted ||
+      !check.latestVersion ||
+      service.metadata?.hasUpdate ||
+      !notificationService.configured
+    )
+      return;
+
+    try {
+      check.releaseUrl = await changelogService.fetchReleaseUrl(
+        service,
+        check.latestVersion,
+        signal,
+      );
+    } catch {
+      logger.warn(`Update notification: release lookup failed for "${service.name}"`);
+    }
+  }
+
   private async checkServiceForUpdate(
     service: Service,
     signal?: AbortSignal,
   ): Promise<CollectedCheck | null> {
-    const image = service.metadata?.image;
-    const imageTag = service.metadata?.imageTag;
+    const metadata = service.metadata;
 
-    if (!image || !imageTag) return null;
+    if (!metadata?.image || !metadata.imageTag) return null;
+
+    const { image, imageTag } = metadata;
 
     logger.debug(`Update check: checking "${service.name}" (${image}:${imageTag})`);
 
     const ref = registryClient.parseImageRef(`${image}:${imageTag}`);
 
-    let hasUpdate = false;
-    let currentVersion: string | undefined;
+    let versionRetryAt: number | undefined;
     let latestVersion: string | undefined;
+    let latestDigest: string | undefined;
 
     try {
       const parsed = imageTag === DOCKER_LATEST_TAG ? null : TagParser.extractSemVer(imageTag);
@@ -132,23 +235,23 @@ export class UpdateCheckerService extends ConcurrentService {
         }
 
         // A more specific spelling of the same version is not an update.
-        if (highestTag && TagParser.compareSemVer(highest, parsed) > 0) {
-          hasUpdate = true;
-          currentVersion = imageTag;
-          latestVersion = highestTag;
-        }
+        if (highestTag && TagParser.compareSemVer(highest, parsed) > 0) latestVersion = highestTag;
       } else {
-        // Digest comparison for "latest" and non-semver floating tags (e.g. "dev", "stable")
-        const localDigest = service.metadata?.imageDigest;
+        const localDigest = metadata.imageDigest;
+
+        if (!localDigest) return null;
+
         const registryDigest = await registryClient.getManifestDigest(ref, signal);
 
-        if (!localDigest || !registryDigest) return null;
+        if (!registryDigest) return null;
 
-        hasUpdate = localDigest !== registryDigest;
+        if (registryDigest !== localDigest) {
+          latestDigest = registryDigest;
 
-        if (hasUpdate) {
-          currentVersion = `${localDigest.slice(7, 19)}…`;
-          latestVersion = `${registryDigest.slice(7, 19)}…`;
+          if (metadata.latestDigest === registryDigest) {
+            latestVersion = metadata.latestVersion;
+            versionRetryAt = metadata.versionRetryAt;
+          }
         }
       }
     } catch (err) {
@@ -159,24 +262,15 @@ export class UpdateCheckerService extends ConcurrentService {
       return null;
     }
 
-    let releaseUrl: string | undefined;
-
-    // Digest-only updates have no release tag to resolve.
-    if (
-      !signal?.aborted &&
-      latestVersion &&
-      !service.metadata?.hasUpdate &&
-      notificationService.configured &&
-      TagParser.extractSemVer(imageTag)
-    ) {
-      try {
-        releaseUrl = await changelogService.fetchReleaseUrl(service, latestVersion, signal);
-      } catch {
-        logger.warn(`Update notification: release lookup failed for "${service.name}"`);
-      }
-    }
-
-    return { service, hasUpdate, currentVersion, latestVersion, releaseUrl };
+    return {
+      service,
+      ref,
+      hasUpdate: Boolean(latestDigest || latestVersion),
+      currentVersion: metadata.currentVersion,
+      latestVersion,
+      latestDigest,
+      versionRetryAt,
+    };
   }
 }
 

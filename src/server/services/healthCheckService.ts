@@ -10,7 +10,6 @@ import { t } from "../i18n/index.js";
 import { config } from "../lib/config.js";
 import { detectProtocolByPort, USER_AGENT } from "../lib/constants.js";
 import { logger } from "../lib/logService.js";
-import { TagParser } from "../lib/tagParser.js";
 import { ConcurrentService } from "./ConcurrentService.js";
 import {
   type ContainerStateMap,
@@ -66,27 +65,19 @@ export class HealthCheckService extends ConcurrentService {
         }
 
         if (containerInfo) {
-          const prevTag = service.metadata?.imageTag;
-          const newTag = containerInfo.imageTag;
-          const hasUpdate = service.metadata?.hasUpdate;
-          const latestVersion = service.metadata?.latestVersion;
-
+          // A failed lookup is not evidence that an unchanged container lost its digest.
+          const sameIdentity =
+            containerInfo.containerId === service.metadata?.containerId &&
+            (!containerInfo.image || containerInfo.image === service.metadata.image) &&
+            containerInfo.imageTag === service.metadata.imageTag;
           const patch: Partial<ServiceMetadata> = {
             containerId: containerInfo.containerId,
             ...(containerInfo.image && { image: containerInfo.image }),
-            imageTag: newTag,
-            imageDigest: containerInfo.imageDigest,
+            imageTag: containerInfo.imageTag,
+            ...(containerInfo.imageDigest !== null || !sameIdentity
+              ? { imageDigest: containerInfo.imageDigest ?? undefined }
+              : {}),
           };
-
-          if (
-            hasUpdate &&
-            newTag &&
-            newTag !== prevTag &&
-            this.isUpdateApplied(newTag, latestVersion)
-          ) {
-            patch.hasUpdate = false;
-            patch.latestVersion = "";
-          }
 
           serviceRepository.updateServiceMetadata(service.id!, patch);
         }
@@ -205,13 +196,6 @@ export class HealthCheckService extends ConcurrentService {
     await this.notifyStatusChanges(statuses);
 
     return { updated, errors };
-  }
-
-  private isUpdateApplied(newTag: string, latestVersion: string | undefined): boolean {
-    const newParsed = TagParser.extractSemVer(newTag);
-    const latestParsed = latestVersion ? TagParser.extractSemVer(latestVersion) : null;
-
-    return !newParsed || !latestParsed || TagParser.compareSemVer(newParsed, latestParsed) >= 0;
   }
 
   private async checkTcp(host: string, port: number): Promise<boolean> {

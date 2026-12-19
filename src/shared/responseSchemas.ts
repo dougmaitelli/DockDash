@@ -28,8 +28,11 @@ export const serviceMetadataResponseSchema = z
     image: z.string().optional(),
     imageTag: z.string().optional(),
     imageDigest: z.string().optional(),
+    currentVersion: z.string().optional(),
     hasUpdate: z.boolean().optional(),
     latestVersion: z.string().optional(),
+    latestDigest: z.string().optional(),
+    versionRetryAt: z.number().optional(),
     updateCheckedAt: z.string().optional(),
   })
   .strip();
@@ -54,6 +57,14 @@ export const serviceResponseSchema = z
     updatedAt: z.string(),
   })
   .strip() satisfies z.ZodType<Service>;
+
+export const composePinSchema = z.object({
+  file: z.string(),
+  target: z.string(),
+  applied: z.boolean(),
+  revision: z.string(),
+});
+export type ComposePin = z.infer<typeof composePinSchema>;
 
 export const servicePositionResponseSchema = z
   .object({
@@ -238,6 +249,7 @@ export const dashboardConfigResponseSchema = z
     cpuSpikeThreshold: z.number(),
     memorySpikeThreshold: z.number(),
     spikeDurationThreshold: z.number(),
+    composeRoot: z.string().nullable().default(null),
     fileExplorerEnabled: z.boolean(),
     terminalEnabled: z.boolean(),
   })

@@ -7,6 +7,7 @@ import { ServiceSource, ServiceStatus } from "@shared";
 // ── Mocks ──
 
 const mockAxios = vi.hoisted(() => ({
+  head: vi.fn(),
   get: vi.fn(),
   isAxiosError: vi.fn().mockReturnValue(false),
 }));
@@ -61,11 +62,23 @@ function mockGithubRelease(tagName: string) {
   };
 }
 
+function mockReleaseTags(...tags: string[]) {
+  mockAxios.isAxiosError.mockReturnValue(true);
+  mockAxios.get.mockImplementation(async (url: string) => {
+    const tag = tags.find((candidate) => url.endsWith(`/releases/tags/${candidate}`));
+
+    if (!tag) throw Object.assign(new Error("Not Found"), { response: { status: 404 } });
+
+    return { data: mockGithubRelease(tag) };
+  });
+}
+
 // ── Tests ──
 
 describe("ChangelogService", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAxios.get.mockReset();
     mockAxios.isAxiosError.mockReturnValue(false);
 
     // Default Docker inspection returns no OCI source label
@@ -96,9 +109,37 @@ describe("ChangelogService", () => {
       );
     });
 
+    it.each([
+      "-alpha",
+      "-alpha2",
+      "-beta.1",
+      "-rc1",
+      "-RC-2",
+      "-preview3",
+      "-pre.4",
+      "-dev",
+      "-nightly",
+      "-snapshot",
+      "-canary.1",
+    ])("does not link a %s image to a stable release", async (suffix) => {
+      mockReleaseTags("v3.2.0", "v3.2");
+
+      await expect(
+        changelogService.fetchReleaseUrl(makeService(), `3.2.0${suffix}`),
+      ).resolves.toBeUndefined();
+    });
+
+    it("keeps the prerelease when dropping an image prefix and trailing zero", async () => {
+      mockReleaseTags("v3.2.0", "v3.2-rc1");
+
+      await expect(changelogService.fetchReleaseUrl(makeService(), "app-v3.2.0-rc1")).resolves.toBe(
+        mockGithubRelease("v3.2-rc1").html_url,
+      );
+    });
+
     it("returns no link when the image repository cannot be resolved", async () => {
       await expect(
-        changelogService.fetchReleaseUrl(makeService({ metadata: { image: "nginx" } }), "1.26"),
+        changelogService.fetchReleaseUrl(makeService({ metadata: { image: "app" } }), "1.2"),
       ).resolves.toBeUndefined();
       expect(mockAxios.get).not.toHaveBeenCalled();
     });
@@ -142,9 +183,170 @@ describe("ChangelogService", () => {
       expect(result.release?.version).toBe("v1.0.0");
     });
 
+    it.each([
+      ["app-server", "1.0.0", "1.2.1"],
+      ["app-ui", "1.0.0-rc1", "1.2.0-rc1"],
+    ])("uses linked repository notes for %s", async (pkg, imageTag, latestVersion) => {
+      const svc = makeService();
+
+      Object.assign(svc.metadata!, {
+        image: `ghcr.io/current-owner/${pkg}`,
+        imageTag,
+        latestVersion,
+        hasUpdate: true,
+      });
+      mockDockerClient.getImage.mockReturnValue({
+        inspect: vi.fn().mockResolvedValue({
+          Config: {
+            Labels:
+              pkg === "app-ui"
+                ? { "org.opencontainers.image.source": "https://github.com/base-owner/runtime" }
+                : {},
+          },
+        }),
+      });
+      mockAxios.head.mockResolvedValueOnce({
+        headers: { location: `https://github.com/current-owner/app/pkgs/container/${pkg}` },
+      });
+      mockAxios.get.mockResolvedValueOnce({
+        data: ["v1.2.1", "v1.2.0", "v1.2.0-rc1"].map(mockGithubRelease),
+      });
+
+      await expect(changelogService.fetchChangelog(svc)).resolves.toMatchObject({
+        available: true,
+        release: { version: `v${latestVersion}` },
+      });
+      expect(mockAxios.head).toHaveBeenCalledWith(
+        `https://github.com/users/current-owner/packages/container/package/${pkg}`,
+        expect.objectContaining({ maxRedirects: 0 }),
+      );
+      expect(mockAxios.get).toHaveBeenCalledWith(
+        "https://api.github.com/repos/current-owner/app/releases",
+        expect.any(Object),
+      );
+    });
+
+    it.each([
+      ["app-server", "1.0.0", "1.2.1"],
+      ["app-ui", "1.0.0-rc1", "1.2.0-rc1"],
+    ])(
+      "uses build provenance for the unlinked legacy-owner/%s image",
+      async (pkg, imageTag, latestVersion) => {
+        const svc = makeService();
+
+        Object.assign(svc.metadata!, {
+          image: `ghcr.io/legacy-owner/${pkg}`,
+          imageTag,
+          latestVersion,
+          hasUpdate: true,
+        });
+        const base = `https://ghcr.io/v2/legacy-owner/${pkg}`;
+        const manifest = `sha256:${"a".repeat(64)}`;
+        const layer = `sha256:${"b".repeat(64)}`;
+        const predicateType = "https://slsa.dev/provenance/v1";
+        const tag = `v${latestVersion}`;
+        const htmlUrl = `https://github.com/current-owner/app/releases/tag/${tag}`;
+
+        mockAxios.head.mockResolvedValueOnce({ status: 200, headers: {} });
+        const responses = new Map<string, unknown>([
+          [
+            "https://ghcr.io/v2/",
+            {
+              status: 401,
+              headers: { "www-authenticate": 'Bearer realm="https://ghcr.io/token"' },
+            },
+          ],
+          ["https://ghcr.io/token", { data: { token: "pull-token" } }],
+          [
+            `${base}/manifests/${imageTag}`,
+            {
+              data: {
+                manifests: [
+                  {
+                    digest: manifest,
+                    annotations: { "vnd.docker.reference.type": "attestation-manifest" },
+                  },
+                ],
+              },
+            },
+          ],
+          [
+            `${base}/manifests/${manifest}`,
+            {
+              data: {
+                layers: [
+                  {
+                    digest: layer,
+                    mediaType: "application/vnd.in-toto+json",
+                    annotations: { "in-toto.io/predicate-type": predicateType },
+                  },
+                ],
+              },
+            },
+          ],
+          [
+            `${base}/blobs/${layer}`,
+            {
+              data: {
+                predicateType,
+                predicate: {
+                  buildDefinition: {
+                    externalParameters: {
+                      request: {
+                        root: {
+                          request: {
+                            args: { "vcs:source": "https://github.com/legacy-owner/app" },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+          [
+            "https://api.github.com/repos/legacy-owner/app/releases",
+            { data: [{ ...mockGithubRelease(tag), html_url: htmlUrl }] },
+          ],
+        ]);
+
+        mockAxios.get.mockImplementation(async (url: string) => {
+          if (!responses.has(url)) throw new Error(`Unexpected request: ${url}`);
+
+          return responses.get(url);
+        });
+
+        await expect(changelogService.fetchChangelog(svc)).resolves.toMatchObject({
+          available: true,
+          release: { version: tag, htmlUrl },
+        });
+      },
+    );
+
+    it("keeps the OCI source when a GHCR package isn't publicly linked", async () => {
+      const svc = makeService();
+
+      svc.metadata!.image = "ghcr.io/owner/component";
+      mockAxios.head.mockRejectedValueOnce(new Error("not found"));
+      mockDockerClient.getImage.mockReturnValue({
+        inspect: vi.fn().mockResolvedValue({
+          Config: { Labels: { "org.opencontainers.image.source": "https://github.com/owner/app" } },
+        }),
+      });
+      mockAxios.get.mockResolvedValueOnce({ data: mockGithubRelease("v1.0.0") });
+
+      await changelogService.fetchReleaseUrl(svc, "v1.0.0");
+      expect(mockAxios.get).toHaveBeenCalledWith(
+        "https://api.github.com/repos/owner/app/releases/tags/v1.0.0",
+        expect.any(Object),
+      );
+    });
+
     it("resolves from a GHCR image name when no OCI label is present", async () => {
       const svc = makeService({ metadata: { image: "ghcr.io/owner/my-app", imageTag: "v1.0.0" } });
 
+      mockAxios.head.mockResolvedValueOnce({ headers: { location: "https://github.com/login" } });
       mockAxios.get.mockResolvedValueOnce({ data: mockGithubRelease("v1.0.0") });
 
       const result = await changelogService.fetchChangelog(svc);
@@ -167,7 +369,7 @@ describe("ChangelogService", () => {
     });
 
     it("returns available:false when no GitHub repo can be resolved", async () => {
-      const svc = makeService({ metadata: { image: "nginx", imageTag: "1.25" } });
+      const svc = makeService({ metadata: { image: "app", imageTag: "1.2" } });
 
       // Bare library image — no owner/repo to try as GitHub
       const result = await changelogService.fetchChangelog(svc);
@@ -263,6 +465,16 @@ describe("ChangelogService", () => {
       expect(mockAxios.get).toHaveBeenCalledTimes(5);
     });
 
+    it("does not show stable notes for a missing prerelease in an exact lookup", async () => {
+      const svc = makeService({ metadata: { image: "owner/app", imageTag: "v3.2.0-beta" } });
+
+      mockReleaseTags("3.2.0", "v3.2");
+
+      await expect(changelogService.fetchChangelog(svc)).resolves.toMatchObject({
+        available: false,
+      });
+    });
+
     it("returns available:false when all tag variants return 404", async () => {
       const svc = makeService({ metadata: { image: "owner/my-app", imageTag: "v2.0.0" } });
 
@@ -282,6 +494,144 @@ describe("ChangelogService", () => {
   });
 
   describe("release ranges", () => {
+    it("uses resolved versions, not the floating tag or digest, for release ranges", async () => {
+      const svc = makeService({
+        metadata: {
+          image: "owner/app",
+          imageTag: "v3",
+          currentVersion: "v3.0.0",
+          hasUpdate: true,
+          latestDigest: "sha256:new",
+          latestVersion: "v3.2.0",
+        },
+      });
+
+      mockAxios.get.mockResolvedValueOnce({
+        data: ["v4.0.0", "v3.2.0", "v3.1.0", "v3.0.0"].map(mockGithubRelease),
+      });
+      await expect(changelogService.fetchChangelog(svc)).resolves.toMatchObject({
+        available: true,
+        releases: [{ version: "v3.2.0" }, { version: "v3.1.0" }],
+      });
+    });
+
+    it("looks up only the matching release for a same-version digest rebuild", async () => {
+      const svc = makeService({
+        metadata: {
+          image: "owner/app",
+          imageTag: "latest",
+          imageDigest: "sha256:old",
+          currentVersion: "v3.2.0",
+          hasUpdate: true,
+          latestDigest: "sha256:new",
+          latestVersion: "v3.2.0",
+        },
+      });
+
+      mockReleaseTags("v3.2.0");
+
+      await expect(changelogService.fetchChangelog(svc)).resolves.toMatchObject({
+        available: true,
+        release: { version: "v3.2.0" },
+        releases: [{ version: "v3.2.0" }],
+      });
+      expect(mockAxios.get).toHaveBeenCalledExactlyOnceWith(
+        "https://api.github.com/repos/owner/app/releases/tags/v3.2.0",
+        expect.any(Object),
+      );
+    });
+
+    it.each([true, false])(
+      "never substitutes a stable release for an RC target (RC present: %s)",
+      async (targetPresent) => {
+        const svc = makeService({
+          metadata: {
+            image: "owner/app",
+            imageTag: "latest",
+            currentVersion: "v3.0.0",
+            hasUpdate: true,
+            latestVersion: "app-v3.2.0-rc1",
+          },
+        });
+        const tags = ["v3.2.0", "v3.2.0-rc2", ...(targetPresent ? ["v3.2.0-rc1"] : []), "v3.1.0"];
+
+        mockAxios.get.mockResolvedValueOnce({ data: tags.map(mockGithubRelease) });
+        const result = await changelogService.fetchChangelog(svc);
+
+        if (!result.available) throw new Error("Expected available changelog");
+
+        expect(result.releases.map((entry) => entry.version)).toEqual(
+          targetPresent ? ["v3.2.0-rc1", "v3.1.0"] : ["v3.1.0"],
+        );
+        expect(result.release?.version).toBe(targetPresent ? "v3.2.0-rc1" : undefined);
+      },
+    );
+
+    it("strips stable image variants and skips unrelated intermediate prereleases", async () => {
+      const svc = makeService({
+        metadata: {
+          image: "owner/app",
+          imageTag: "3.0.0-alpine",
+          latestVersion: "3.2.0-alpine",
+          hasUpdate: true,
+        },
+      });
+
+      mockAxios.get.mockResolvedValueOnce({
+        data: [
+          mockGithubRelease("v3.2"),
+          mockGithubRelease("v3.2.0"),
+          mockGithubRelease("v3.1.2-preview.1"),
+          { ...mockGithubRelease("v3.1.1"), prerelease: true },
+          mockGithubRelease("v3.1.0-rc1"),
+          mockGithubRelease("v3.1.0"),
+        ],
+      });
+      await expect(changelogService.fetchChangelog(svc)).resolves.toMatchObject({
+        release: { version: "v3.2.0" },
+        releases: [{ version: "v3.2.0" }, { version: "v3.1.0" }],
+      });
+    });
+
+    it("shows just the target release when the running digest has no version", async () => {
+      const svc = makeService({
+        metadata: {
+          image: "owner/app",
+          imageTag: "latest",
+          hasUpdate: true,
+          latestDigest: "sha256:new",
+          latestVersion: "v2.1",
+        },
+      });
+
+      mockAxios.get.mockResolvedValueOnce({ data: mockGithubRelease("v2.1") });
+      await expect(changelogService.fetchChangelog(svc)).resolves.toMatchObject({
+        available: true,
+        release: { version: "v2.1" },
+      });
+      expect(mockAxios.get).toHaveBeenCalledWith(
+        "https://api.github.com/repos/owner/app/releases/tags/v2.1",
+        expect.any(Object),
+      );
+    });
+
+    it("does not substitute the running release for an unresolved digest update", async () => {
+      const svc = makeService({
+        metadata: {
+          image: "owner/app",
+          imageTag: "latest",
+          currentVersion: "v2.0",
+          hasUpdate: true,
+          latestDigest: "sha256:new",
+        },
+      });
+
+      await expect(changelogService.fetchChangelog(svc)).resolves.toMatchObject({
+        available: false,
+      });
+      expect(mockAxios.get).not.toHaveBeenCalled();
+    });
+
     it.each([true, false])(
       "keeps intermediate notes across tag conventions (target present: %s)",
       async (targetPresent) => {

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Service, ServiceSource, ServiceStatus } from "@shared";
+import { Service, ServiceStatus } from "@shared";
 
 import { Icons } from "@/components/Icons";
 import { PageContainer } from "@/components/PageContainer";
@@ -167,46 +167,25 @@ export default function Discovery() {
     return null;
   };
 
-  const availableDocker = dockerResults.filter((s) => !services.some((e) => Service.equals(s, e)));
-  const availableKubernetes = kubernetesResults.filter(
-    (s) => !services.some((e) => Service.equals(s, e)),
-  );
-  const availableNetwork = networkResults.filter(
-    (s) => !services.some((e) => Service.equals(s, e)),
-  );
+  const isAvailable = (svc: Service) => !services.some((existing) => Service.equals(svc, existing));
+  const availableDocker = dockerResults.filter(isAvailable);
+  const availableKubernetes = kubernetesResults.filter(isAvailable);
+  const availableNetwork = networkResults.filter(isAvailable);
 
-  const handleImportAllDocker = async () => {
-    await Promise.all(
-      availableDocker.map((svc) =>
-        importService({
-          name: svc.name,
-          host: svc.host,
-          protocol: svc.protocol,
-          ports: svc.ports,
-          checkPort: svc.checkPort ?? undefined,
-          source: ServiceSource.DOCKER,
-          metadata: svc.metadata,
-        }),
-      ),
-    );
-    showToast(t("discovery.toastImported", { count: availableDocker.length }));
-  };
+  const importResult = (svc: Service) =>
+    importService({
+      name: svc.name,
+      host: svc.host,
+      protocol: svc.protocol,
+      ports: svc.ports,
+      checkPort: svc.checkPort ?? undefined,
+      source: svc.source,
+      metadata: svc.metadata,
+    });
 
-  const handleImportAllNetwork = async () => {
-    await Promise.all(
-      availableNetwork.map((svc) =>
-        importService({
-          name: svc.name,
-          host: svc.host,
-          protocol: svc.protocol,
-          ports: svc.ports,
-          checkPort: svc.checkPort ?? undefined,
-          source: ServiceSource.NETWORK,
-          metadata: svc.metadata,
-        }),
-      ),
-    );
-    showToast(t("discovery.toastImported", { count: availableNetwork.length }));
+  const handleImportAll = async (available: Service[]) => {
+    await Promise.all(available.map(importResult));
+    showToast(t("discovery.toastImported", { count: available.length }));
   };
 
   return (
@@ -263,7 +242,7 @@ export default function Discovery() {
               {scanningDocker ? t("discovery.scanning") : t("discovery.scanDocker")}
             </Button>
             {availableDocker.length > 0 && !scanningDocker && (
-              <Button variant="outline" onClick={handleImportAllDocker}>
+              <Button variant="outline" onClick={() => handleImportAll(availableDocker)}>
                 {t("discovery.importAll", { count: availableDocker.length })}
               </Button>
             )}
@@ -275,60 +254,37 @@ export default function Discovery() {
                 <span>{t("discovery.foundContainers", { count: dockerResults.length })}</span>
                 <span>{t("discovery.notMonitored", { count: availableDocker.length })}</span>
               </div>
-              {dockerResults.map((svc) => {
-                const imported = services.some((e) => Service.equals(svc, e));
-
-                return (
-                  <div
-                    key={svc.id}
-                    className="flex items-center justify-between px-4 py-3 bg-background border border-border rounded-lg transition-colors hover:border-primary/50"
-                  >
-                    <div className="flex flex-col gap-0.5">
-                      <div className="text-sm font-medium text-foreground flex items-center gap-1.5">
-                        <StatusDot status={svc.status} />
-                        <ServiceIcon service={svc} size={18} />
-                        {svc.name}
-                      </div>
-                      <div className="text-xs text-muted-foreground flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.65rem] font-semibold uppercase bg-accent-purple/10 text-accent-purple">
-                          {t("discovery.tagDocker")}
-                        </span>
-                        {svc.sourceName && (
-                          <span className="max-w-48 truncate" title={svc.sourceName}>
-                            {svc.sourceName}
-                          </span>
-                        )}
-                        {svc.host}
-                        {svc.ports?.map((port) => (
-                          <PortTag key={port}>:{port}</PortTag>
-                        ))}
-                      </div>
+              {availableDocker.map((svc) => (
+                <div
+                  key={svc.id}
+                  className="flex items-center justify-between px-4 py-3 bg-background border border-border rounded-lg transition-colors hover:border-primary/50"
+                >
+                  <div className="flex flex-col gap-0.5">
+                    <div className="text-sm font-medium text-foreground flex items-center gap-1.5">
+                      <StatusDot status={svc.status} />
+                      <ServiceIcon service={svc} size={18} />
+                      {svc.name}
                     </div>
-                    {imported ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.65rem] font-semibold uppercase bg-success/15 text-success">
-                        <Icons.Check size={11} /> {t("discovery.monitored")}
+                    <div className="text-xs text-muted-foreground flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.65rem] font-semibold uppercase bg-accent-purple/10 text-accent-purple">
+                        {t("discovery.tagDocker")}
                       </span>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          importService({
-                            name: svc.name,
-                            host: svc.host,
-                            protocol: svc.protocol,
-                            ports: svc.ports,
-                            checkPort: svc.checkPort ?? undefined,
-                            source: ServiceSource.DOCKER,
-                            metadata: svc.metadata,
-                          });
-                        }}
-                      >
-                        <Icons.Plus size={14} /> {t("discovery.importOne")}
-                      </Button>
-                    )}
+                      {svc.sourceName && (
+                        <span className="max-w-48 truncate" title={svc.sourceName}>
+                          {svc.sourceName}
+                        </span>
+                      )}
+                      {svc.host}
+                      {svc.ports?.map((port) => (
+                        <PortTag key={port}>:{port}</PortTag>
+                      ))}
+                    </div>
                   </div>
-                );
-              })}
+                  <Button variant="outline" onClick={() => importResult(svc)}>
+                    <Icons.Plus size={14} /> {t("discovery.importOne")}
+                  </Button>
+                </div>
+              ))}
             </div>
           )}
         </CardContent>
@@ -359,50 +315,33 @@ export default function Discovery() {
             </Button>
             {kubernetesResults.length > 0 && (
               <div className="mt-4 flex flex-col gap-2">
-                {kubernetesResults.map((svc) => {
-                  const imported = !availableKubernetes.includes(svc);
-
-                  return (
-                    <div
-                      key={svc.id}
-                      className="flex items-center justify-between px-4 py-3 bg-background border border-border rounded-lg"
-                    >
-                      <div>
-                        <div className="text-sm font-medium flex items-center gap-1.5">
-                          <StatusDot status={svc.status} />
-                          <ServiceIcon service={svc} size={18} />
-                          {svc.name}
-                        </div>
-                        <div
-                          className="max-w-xl truncate text-xs text-muted-foreground"
-                          title={`${svc.sourceName} · ${svc.metadata?.namespace} · ${svc.metadata?.podName}`}
-                        >
-                          {svc.sourceName} · {svc.metadata?.namespace} · {svc.metadata?.podName}
-                        </div>
+                <div className="text-xs text-muted-foreground mb-1 flex justify-between">
+                  <span>{t("discovery.foundContainers", { count: kubernetesResults.length })}</span>
+                  <span>{t("discovery.notMonitored", { count: availableKubernetes.length })}</span>
+                </div>
+                {availableKubernetes.map((svc) => (
+                  <div
+                    key={svc.id}
+                    className="flex items-center justify-between px-4 py-3 bg-background border border-border rounded-lg"
+                  >
+                    <div>
+                      <div className="text-sm font-medium flex items-center gap-1.5">
+                        <StatusDot status={svc.status} />
+                        <ServiceIcon service={svc} size={18} />
+                        {svc.name}
                       </div>
-                      {imported ? (
-                        <span className="text-xs text-success">Monitored</span>
-                      ) : (
-                        <Button
-                          variant="outline"
-                          onClick={() =>
-                            importService({
-                              name: svc.name,
-                              host: svc.host,
-                              protocol: svc.protocol,
-                              ports: svc.ports,
-                              checkPort: svc.checkPort ?? undefined,
-                              source: ServiceSource.KUBERNETES,
-                              metadata: svc.metadata,
-                            })
-                          }
-                        >
-                          <Icons.Plus size={14} /> Import
-                        </Button>
-                      )}
+                      <div
+                        className="max-w-xl truncate text-xs text-muted-foreground"
+                        title={`${svc.sourceName} · ${svc.metadata?.namespace} · ${svc.metadata?.podName}`}
+                      >
+                        {svc.sourceName} · {svc.metadata?.namespace} · {svc.metadata?.podName}
+                      </div>
                     </div>
-                  );
-                })}
+                    <Button variant="outline" onClick={() => importResult(svc)}>
+                      <Icons.Plus size={14} /> {t("discovery.importOne")}
+                    </Button>
+                  </div>
+                ))}
               </div>
             )}
           </CardContent>
@@ -441,7 +380,7 @@ export default function Discovery() {
               {scanningNetwork ? t("discovery.scanning") : t("discovery.scanNetwork")}
             </Button>
             {availableNetwork.length > 0 && !scanningNetwork && (
-              <Button variant="outline" onClick={handleImportAllNetwork}>
+              <Button variant="outline" onClick={() => handleImportAll(availableNetwork)}>
                 {t("discovery.importAll", { count: availableNetwork.length })}
               </Button>
             )}
@@ -453,55 +392,32 @@ export default function Discovery() {
                 <span>{t("discovery.foundServices", { count: networkResults.length })}</span>
                 <span>{t("discovery.notMonitored", { count: availableNetwork.length })}</span>
               </div>
-              {networkResults.map((svc) => {
-                const imported = services.some((e) => Service.equals(svc, e));
-
-                return (
-                  <div
-                    key={svc.id}
-                    className="flex items-center justify-between px-4 py-3 bg-background border border-border rounded-lg transition-colors hover:border-primary/50"
-                  >
-                    <div className="flex flex-col gap-0.5">
-                      <div className="text-sm font-medium text-foreground flex items-center gap-1.5">
-                        <StatusDot status={svc.status} />
-                        <ServiceIcon service={svc} size={18} />
-                        {svc.name}
-                      </div>
-                      <div className="text-xs text-muted-foreground flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.65rem] font-semibold uppercase bg-success/10 text-success">
-                          {t("discovery.tagNetwork")}
-                        </span>
-                        {svc.host}
-                        {svc.ports?.map((port) => (
-                          <PortTag key={port}>:{port}</PortTag>
-                        ))}
-                      </div>
+              {availableNetwork.map((svc) => (
+                <div
+                  key={svc.id}
+                  className="flex items-center justify-between px-4 py-3 bg-background border border-border rounded-lg transition-colors hover:border-primary/50"
+                >
+                  <div className="flex flex-col gap-0.5">
+                    <div className="text-sm font-medium text-foreground flex items-center gap-1.5">
+                      <StatusDot status={svc.status} />
+                      <ServiceIcon service={svc} size={18} />
+                      {svc.name}
                     </div>
-                    {imported ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.65rem] font-semibold uppercase bg-success/15 text-success">
-                        <Icons.Check size={11} /> {t("discovery.monitored")}
+                    <div className="text-xs text-muted-foreground flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.65rem] font-semibold uppercase bg-success/10 text-success">
+                        {t("discovery.tagNetwork")}
                       </span>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          importService({
-                            name: svc.name,
-                            host: svc.host,
-                            protocol: svc.protocol,
-                            ports: svc.ports,
-                            checkPort: svc.checkPort ?? undefined,
-                            source: ServiceSource.NETWORK,
-                            metadata: svc.metadata,
-                          });
-                        }}
-                      >
-                        <Icons.Plus size={14} /> {t("discovery.importOne")}
-                      </Button>
-                    )}
+                      {svc.host}
+                      {svc.ports?.map((port) => (
+                        <PortTag key={port}>:{port}</PortTag>
+                      ))}
+                    </div>
                   </div>
-                );
-              })}
+                  <Button variant="outline" onClick={() => importResult(svc)}>
+                    <Icons.Plus size={14} /> {t("discovery.importOne")}
+                  </Button>
+                </div>
+              ))}
             </div>
           )}
         </CardContent>

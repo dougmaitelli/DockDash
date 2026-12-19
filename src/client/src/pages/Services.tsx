@@ -3,10 +3,11 @@ import { useTranslation } from "react-i18next";
 import { isAxiosError } from "axios";
 
 import type { Service } from "@shared";
-import { isContainerService, ServiceSource, ServiceStatus } from "@shared";
+import { isContainerService, ServiceSource, ServiceStatus, updateLabel } from "@shared";
 import type { UpdateServiceRequest } from "@shared/requestSchemas.js";
 
 import { CertificateHealthDot } from "@/components/CertificateHealthDot";
+import { ComposeUpdate } from "@/components/ComposeUpdate";
 import { Icons } from "@/components/Icons";
 import { PageContainer } from "@/components/PageContainer";
 import { PortTag } from "@/components/PortTag";
@@ -387,6 +388,7 @@ export default function Services() {
                 )}
                 <FilterHeader
                   label={t("services.colVersion")}
+                  width={config?.composeRoot ? "w-48" : undefined}
                   value={updateFilter}
                   onChange={setUpdateFilter}
                   filterCycle={[
@@ -425,7 +427,6 @@ export default function Services() {
                 }[service.source];
                 const imageTag = service.metadata?.imageTag;
                 const hasUpdate = service.metadata?.hasUpdate;
-                const latestVersion = service.metadata?.latestVersion;
 
                 return (
                   <tr
@@ -498,16 +499,25 @@ export default function Services() {
                     )}
                     <td className="px-4 py-3">
                       {imageTag ? (
-                        <div className="flex items-center gap-1 flex-wrap">
-                          <span className="inline-block px-1.5 py-px bg-accent-purple/10 text-accent-purple rounded text-[0.65rem] font-mono">
+                        <div className="inline-flex max-w-full items-center gap-1 whitespace-nowrap">
+                          <span
+                            title={imageTag}
+                            className="inline-block truncate px-1.5 py-px bg-accent-purple/10 text-accent-purple rounded text-[0.65rem] font-mono"
+                          >
                             {imageTag}
                           </span>
                           {hasUpdate && (
                             <>
                               <Icons.ArrowRight size={10} className="text-muted-foreground" />
-                              <span className="inline-block px-1.5 py-px bg-warning/10 text-warning border border-warning/30 rounded text-[0.65rem] font-mono">
-                                {latestVersion ?? t("services.updateBadge")}
+                              <span
+                                title={
+                                  service.metadata?.latestVersion ?? service.metadata?.latestDigest
+                                }
+                                className="inline-block truncate px-1.5 py-px bg-warning/10 text-warning border border-warning/30 rounded text-[0.65rem] font-mono"
+                              >
+                                {updateLabel(service.metadata) ?? t("services.updateBadge")}
                               </span>
+                              <ComposeUpdate service={service} />
                             </>
                           )}
                         </div>

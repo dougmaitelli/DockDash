@@ -123,7 +123,15 @@ export function useServices() {
           return {
             ...s,
             status: item.status,
-            metadata: { ...s.metadata, ...item.metadata },
+            // Status is a snapshot: missing update fields clear the previous check.
+            metadata: {
+              ...s.metadata,
+              imageTag: item.metadata?.imageTag,
+              hasUpdate: item.metadata?.hasUpdate,
+              currentVersion: item.metadata?.currentVersion,
+              latestVersion: item.metadata?.latestVersion,
+              latestDigest: item.metadata?.latestDigest,
+            },
             cpuPercent: item.cpuPercent,
             memoryPercent: item.memoryPercent,
           };

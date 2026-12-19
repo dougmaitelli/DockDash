@@ -43,6 +43,17 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function labelForeground(hex: string): string {
+  const rgb = parseInt(hex.slice(1), 16);
+  const r = rgb >> 16;
+  const g = (rgb >> 8) & 255;
+  const b = rgb & 255;
+
+  // Browsers disagree on the hue of near-grays. Keep their lightness and
+  // chroma but let the label supply the hue when mixing.
+  return Math.max(r, g, b) - Math.min(r, g, b) < 10 ? `oklch(from ${hex} l c none)` : hex;
+}
+
 export function applyTheme(colors: RawColors): void {
   const root = document.documentElement;
   const vars: Record<string, string> = {
@@ -53,6 +64,7 @@ export function applyTheme(colors: RawColors): void {
     "--border-color": colors.border,
     "--border-hover": colors.borderHover,
     "--text-primary": colors.textPrimary,
+    "--service-label-foreground": labelForeground(colors.textPrimary),
     "--text-secondary": colors.textSecondary,
     "--text-muted": colors.textMuted,
     "--text-light": colors.textLight,
