@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   DockerHostHealth,
@@ -258,30 +258,33 @@ export function useDashboard() {
     await Promise.all([base.refresh(), refreshDashboardExtras()]);
   }, [base, refreshDashboardExtras]);
 
-  const updatePosition = useCallback(
-    async (
-      serviceId: string,
-      x: number,
-      y: number,
-      parentId: string | null = null,
-      w?: number | null,
-      h?: number | null,
-    ) => {
-      await positionApi.save([{ serviceId, x, y, parentId, w, h }]);
-      setPositionsById((prev) => ({
-        ...prev,
-        [serviceId]: {
-          serviceId,
-          x,
-          y,
-          parentId: parentId ?? undefined,
-          w: w ?? undefined,
-          h: h ?? undefined,
-        },
-      }));
-    },
-    [],
-  );
+  const pendingSave = useRef(Promise.resolve());
+  const savePositions = useCallback((positions: ServicePosition[]) => {
+    // Apply key repeats immediately, but commit them in order so an older
+    // request cannot overwrite the final position.
+    setPositionsById((previous) => {
+      const next = { ...previous };
+
+      for (const position of positions) next[position.serviceId] = position;
+
+      return next;
+    });
+
+    pendingSave.current = pendingSave.current.then(async () => {
+      try {
+        await positionApi.save(
+          positions.map((position) => ({
+            ...position,
+            parentId: position.parentId ?? null,
+            w: position.w ?? null,
+            h: position.h ?? null,
+          })),
+        );
+      } catch (error) {
+        setDashboardError(error instanceof Error ? error.message : String(error));
+      }
+    });
+  }, []);
 
   const addLink = useCallback(async (data: CreateLinkRequest) => {
     const res = await linkApi.create(data);
@@ -296,8 +299,12 @@ export function useDashboard() {
   }, []);
 
   const removeLink = useCallback(async (id: string) => {
-    await linkApi.delete(id);
-    setLinks((prev) => prev.filter((l) => l.id !== id));
+    try {
+      await linkApi.delete(id);
+      setLinks((prev) => prev.filter((l) => l.id !== id));
+    } catch (error) {
+      setDashboardError(error instanceof Error ? error.message : String(error));
+    }
   }, []);
 
   const services = useMemo(
@@ -315,7 +322,7 @@ export function useDashboard() {
     loading: base.loading || dashboardLoading,
     error: base.error ?? dashboardError,
     refresh,
-    updatePosition,
+    savePositions,
     addService: base.addService,
     updateService: base.updateService,
     addLink,

@@ -9,7 +9,7 @@ export default function Dashboard() {
     loading,
     error,
     refresh,
-    updatePosition,
+    savePositions,
     addService,
     updateService,
     addLink,
@@ -28,7 +28,7 @@ export default function Dashboard() {
         loading={loading}
         error={error}
         refresh={refresh}
-        updatePosition={updatePosition}
+        savePositions={savePositions}
         addService={addService}
         updateService={updateService}
         addLink={addLink}

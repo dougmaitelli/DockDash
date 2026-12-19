@@ -1,9 +1,9 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import type { ServiceWithPosition } from "@shared";
 import { ServiceSource, ServiceStatus } from "@shared";
 
-import { getAbsoluteNodePosition } from "../../components/dashboard/nodeGeometry";
+import { orderFlowServices } from "../../components/dashboard/nodeGeometry";
 
 function node(id: string, parentId?: string): ServiceWithPosition {
   return {
@@ -19,15 +19,19 @@ function node(id: string, parentId?: string): ServiceWithPosition {
   };
 }
 
-afterEach(() => vi.unstubAllGlobals());
-
-it("returns finite geometry for self-parenting and multi-node cycles", () => {
-  vi.stubGlobal("document", { querySelector: () => null });
-
+it("breaks self-parenting and multi-node cycles before rendering", () => {
   for (const services of [[node("a", "a")], [node("a", "b"), node("b", "a")]]) {
-    const position = getAbsoluteNodePosition(services[0], services, {});
+    const ordered = orderFlowServices(services);
 
-    expect(Number.isFinite(position.x)).toBe(true);
-    expect(Number.isFinite(position.y)).toBe(true);
+    expect(ordered).toHaveLength(services.length);
+    expect(ordered[0].position?.parentId).toBeUndefined();
+
+    if (ordered.length > 1) expect(ordered[1].position?.parentId).toBe(ordered[0].id);
   }
+});
+
+it("orders nested parents before children without changing valid positions", () => {
+  const services = [node("c", "b"), node("b", "a"), node("a")];
+
+  expect(orderFlowServices(services)).toEqual([...services].reverse());
 });
