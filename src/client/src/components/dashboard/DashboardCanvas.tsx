@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Background,
@@ -15,11 +15,13 @@ import {
   MarkerType,
   MiniMap,
   Node,
+  NodeChange,
   NodeProps,
   NodeResizer,
   Position,
   ReactFlow,
   ReactFlowProvider,
+  ResizeParams,
   useEdgesState,
   useNodesInitialized,
   useNodesState,
@@ -70,14 +72,7 @@ interface DashboardCanvasProps {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
-  updatePosition: (
-    serviceId: string,
-    x: number,
-    y: number,
-    parentId?: string | null,
-    w?: number | null,
-    h?: number | null,
-  ) => Promise<void>;
+  savePositions: (positions: ServicePosition[]) => void;
   addService: (data: CreateServiceRequest) => Promise<Service>;
   updateService: (id: string, data: UpdateServiceRequest) => Promise<void>;
   addLink: (data: CreateLinkRequest) => Promise<void>;
@@ -94,7 +89,7 @@ type ServiceFlowData = {
   minContainerHeight: number;
   targetPorts: number[];
   onOpen: (service: ServiceWithPosition) => void;
-  onResizeEnd: (id: string, width: number, height: number) => void;
+  onResizeEnd: (id: string, bounds: ResizeParams) => void;
 };
 
 type ServiceFlowNode = Node<ServiceFlowData, "service">;
@@ -109,6 +104,17 @@ const DEFAULT_CONTAINER_WIDTH = 400;
 const DEFAULT_CONTAINER_HEIGHT = 280;
 const FIT_VIEW_OPTIONS = { padding: 0.18, maxZoom: 1 };
 const NO_PORTS: number[] = [];
+
+// React Flow includes the parent header in a child's local coordinates.
+function servicePosition(node: ServiceFlowNode, position = node.position): ServicePosition {
+  return {
+    ...node.data.service.position,
+    serviceId: node.id,
+    parentId: node.parentId,
+    x: position.x,
+    y: node.parentId ? Math.max(0, position.y - PARENT_HEADER_HEIGHT) : position.y,
+  };
+}
 
 function getLinkColor(type: ServiceLinkType): string {
   return LINK_TYPES.find((candidate) => candidate.value === type)?.color || "var(--accent-gray)";
@@ -213,7 +219,7 @@ function ServiceFlowNode({ id, data, selected }: NodeProps<ServiceFlowNode>) {
           minWidth={minContainerWidth}
           minHeight={minContainerHeight}
           isVisible={selected}
-          onResizeEnd={(_event, params) => onResizeEnd(id, params.width, params.height)}
+          onResizeEnd={(_event, params) => onResizeEnd(id, params)}
         />
       )}
       <Handle
@@ -430,7 +436,7 @@ function DashboardFlow(props: DashboardCanvasProps) {
     loading,
     error,
     refresh,
-    updatePosition,
+    savePositions,
     addService,
     updateService,
     addLink,
@@ -449,23 +455,37 @@ function DashboardFlow(props: DashboardCanvasProps) {
     () => localStorage.getItem("dockdash.snapToGrid") !== "false",
   );
   const nodesInitialized = useNodesInitialized();
-  const { fitView, getIntersectingNodes, getNodesBounds, isNodeIntersecting } = useReactFlow<
-    ServiceFlowNode,
-    ServiceFlowEdge
-  >();
+  const { fitView, getIntersectingNodes, getNode, getNodesBounds, isNodeIntersecting } =
+    useReactFlow<ServiceFlowNode, ServiceFlowEdge>();
   const [initialFitDone, setInitialFitDone] = useState(false);
 
   const handleResizeEnd = useCallback(
-    (id: string, width: number, height: number) => {
-      const service = services.find((item) => item.id === id);
+    (id: string, bounds: ResizeParams) => {
+      const node = getNode(id);
 
-      if (!service) return;
+      if (!node) return;
 
-      const position: ServicePosition = service.position ?? { serviceId: id, x: 0, y: 0 };
+      const position = servicePosition(node, bounds);
+      const updates: ServicePosition[] = [{ ...position, w: bounds.width, h: bounds.height }];
+      const previous = node.data.service.position;
 
-      void updatePosition(id, position.x, position.y, position.parentId ?? null, width, height);
+      // Moving the top or left edge changes the children's relative coordinates,
+      // not their canvas positions. Save both sides of that change together.
+      if (previous && (previous.x !== position.x || previous.y !== position.y)) {
+        for (const { position: child } of services) {
+          if (child?.parentId !== id) continue;
+
+          updates.push({
+            ...child,
+            x: child.x + previous.x - position.x,
+            y: child.y + previous.y - position.y,
+          });
+        }
+      }
+
+      savePositions(updates);
     },
-    [services, updatePosition],
+    [getNode, savePositions, services],
   );
 
   const openNode = useCallback((service: ServiceWithPosition) => {
@@ -533,7 +553,7 @@ function DashboardFlow(props: DashboardCanvasProps) {
   }, [services, portsByTarget, openNode, handleResizeEnd]);
   const routedEdges = useMemo(() => toFlowEdges(links, services), [links, services]);
 
-  const [nodes, setNodes, onNodesChange] = useNodesState<ServiceFlowNode>(flowNodes);
+  const [nodes, setNodes, applyNodeChanges] = useNodesState<ServiceFlowNode>(flowNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(routedEdges);
 
   useLayoutEffect(() => {
@@ -593,9 +613,41 @@ function DashboardFlow(props: DashboardCanvasProps) {
     [addLink, links],
   );
 
+  const dragging = useRef(false);
+  const onNodesChange = useCallback(
+    (changes: NodeChange<ServiceFlowNode>[]) => {
+      applyNodeChanges(changes);
+
+      // Pointer drops have their own nesting logic. Keyboard moves emit a
+      // completed position change without a drag gesture; resizes omit dragging.
+      if (dragging.current) return;
+
+      let positions: ServicePosition[] | undefined;
+
+      for (const change of changes) {
+        if (change.type !== "position" || change.dragging !== false || !change.position) continue;
+
+        const node = getNode(change.id);
+
+        if (node) (positions ??= []).push(servicePosition(node, change.position));
+      }
+
+      if (positions) savePositions(positions);
+    },
+    [applyNodeChanges, getNode, savePositions],
+  );
+
   const onNodeDragStop = useCallback(
-    async (_event: MouseEvent | TouchEvent, node: ServiceFlowNode) => {
-      const original = services.find((service) => service.id === node.id);
+    (_event: MouseEvent | TouchEvent, node: ServiceFlowNode, moved: ServiceFlowNode[]) => {
+      dragging.current = false;
+
+      if (moved.length > 1) {
+        savePositions(moved.map((item) => servicePosition(item)));
+
+        return;
+      }
+
+      const position = servicePosition(node);
       const parent = node.parentId
         ? nodes.find((candidate) => candidate.id === node.parentId)
         : null;
@@ -611,14 +663,7 @@ function DashboardFlow(props: DashboardCanvasProps) {
         : false;
 
       if (parent && !remainsInside) {
-        await updatePosition(
-          node.id,
-          nodeBounds.x,
-          nodeBounds.y,
-          null,
-          original?.position?.w ?? null,
-          original?.position?.h ?? null,
-        );
+        savePositions([{ ...position, x: nodeBounds.x, y: nodeBounds.y, parentId: undefined }]);
 
         return;
       }
@@ -633,50 +678,29 @@ function DashboardFlow(props: DashboardCanvasProps) {
           : undefined;
 
         if (nestTarget) {
-          const targetService = services.find((service) => service.id === nestTarget.id);
-          const targetBounds = getNodesBounds([nestTarget.id]);
-          const targetPosition = targetService?.position ?? {
-            x: targetBounds.x,
-            y: targetBounds.y,
-          };
-          const targetWidth = targetService?.position?.w ?? DEFAULT_CONTAINER_WIDTH;
-          const targetHeight = targetService?.position?.h ?? DEFAULT_CONTAINER_HEIGHT;
+          const target = servicePosition(nestTarget);
 
-          await updatePosition(
-            nestTarget.id,
-            targetPosition.x,
-            targetPosition.y,
-            null,
-            targetWidth,
-            targetHeight,
-          );
-          await updatePosition(
-            node.id,
-            Math.max(0, nodeBounds.x - targetBounds.x),
-            Math.max(0, nodeBounds.y - targetBounds.y - PARENT_HEADER_HEIGHT),
-            nestTarget.id,
-            original?.position?.w ?? null,
-            original?.position?.h ?? null,
-          );
+          savePositions([
+            {
+              ...target,
+              w: target.w ?? DEFAULT_CONTAINER_WIDTH,
+              h: target.h ?? DEFAULT_CONTAINER_HEIGHT,
+            },
+            {
+              ...position,
+              x: Math.max(0, nodeBounds.x - target.x),
+              y: Math.max(0, nodeBounds.y - target.y - PARENT_HEADER_HEIGHT),
+              parentId: nestTarget.id,
+            },
+          ]);
 
           return;
         }
       }
 
-      const persistedY = parent
-        ? Math.max(0, node.position.y - PARENT_HEADER_HEIGHT)
-        : node.position.y;
-
-      await updatePosition(
-        node.id,
-        node.position.x,
-        persistedY,
-        node.parentId ?? null,
-        original?.position?.w ?? null,
-        original?.position?.h ?? null,
-      );
+      savePositions([position]);
     },
-    [getIntersectingNodes, getNodesBounds, isNodeIntersecting, nodes, services, updatePosition],
+    [getIntersectingNodes, getNodesBounds, isNodeIntersecting, nodes, savePositions],
   );
 
   const handleRemoveFromDashboard = async (id: string) => {
@@ -749,6 +773,9 @@ function DashboardFlow(props: DashboardCanvasProps) {
             edgeTypes={edgeTypes}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
+            onNodeDragStart={() => {
+              dragging.current = true;
+            }}
             onNodeDragStop={onNodeDragStop}
             onConnect={(connection) => void onConnect(connection)}
             connectionLineType={ConnectionLineType.SmoothStep}
@@ -757,6 +784,16 @@ function DashboardFlow(props: DashboardCanvasProps) {
             onEdgeDoubleClick={(_event, edge) =>
               setEditingLink(links.find((link) => link.id === edge.id) ?? null)
             }
+            onBeforeDelete={async ({ nodes: deletedNodes, edges: deletedEdges }) => {
+              // Hiding nodes also removes their incident edges from the canvas,
+              // but only an explicit link deletion should reach the links API.
+              if (deletedNodes.length) return true;
+
+              await Promise.all(deletedEdges.map((edge) => removeLink(edge.id)));
+
+              // The saved links drive the canvas, including when a delete fails.
+              return false;
+            }}
             onNodesDelete={(deleted) =>
               deleted.forEach((node) => void removeFromDashboard(node.id))
             }
