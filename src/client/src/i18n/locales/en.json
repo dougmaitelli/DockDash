@@ -124,7 +124,6 @@
     "notMonitored": "{{count}} not monitored",
     "tagDocker": "Docker",
     "tagNetwork": "Network",
-    "monitored": "Monitored",
     "importOne": "Import",
     "toastDockerDone": "Discovered {{count}} Docker containers",
     "toastDockerFailed": "Docker scan failed: {{message}}",

@@ -134,7 +134,6 @@
     "notMonitored": "غير المراقبة: {{count}}",
     "tagDocker": "Docker",
     "tagNetwork": "الشبكة",
-    "monitored": "مراقَبة",
     "importOne": "استيراد",
     "toastDockerDone": "حاويات Docker المكتشفة: {{count}}",
     "toastDockerFailed": "فشل فحص Docker: {{message}}",

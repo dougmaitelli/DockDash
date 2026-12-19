@@ -5,6 +5,8 @@ description: Learn how DockDash finds Docker, Kubernetes, and network services.
 
 DockDash builds a single service inventory from container runtimes, network scans, and services you add manually. Discovery finds candidates; you decide which services belong on the dashboard.
 
+Scan totals include services you already monitor, but the results list shows only services available to import. Once you import a service, it disappears from the list.
+
 ## Docker
 
 DockDash connects to the local Docker socket by default. You can also configure multiple local or remote daemons with `DOCKER_HOSTS`, with optional friendly names such as `Home=tcp://192.168.1.100:2375`.

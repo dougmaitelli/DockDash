@@ -238,7 +238,22 @@ mock.method(tlsCertificateService, "getForService", async (id: string) => {
 
   return certificate ? tlsCertificateResponseSchema.parse(certificate) : null;
 });
-mock.method(networkScanner, "scanNetworkStream", async function* () {});
+mock.method(networkScanner, "scanNetworkStream", async function* () {
+  if (scenario === "scan-empty") return;
+
+  yield [
+    {
+      id: "discovered-printer",
+      name: "printer",
+      host: "192.168.0.20",
+      ports: [80],
+      source: ServiceSource.NETWORK,
+      status: ServiceStatus.UP,
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    },
+  ];
+});
 const testRuntime = new TestRuntime(stackFile);
 
 overrideDockerRuntime(testRuntime);
