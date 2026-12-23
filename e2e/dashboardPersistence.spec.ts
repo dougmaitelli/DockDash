@@ -31,6 +31,15 @@ async function saveMove(page: Page, move: () => Promise<void>) {
   expect((await saved).ok()).toBeTruthy();
 }
 
+test("the metrics label stays inside its edge when Grafana is selected", async ({ page }) => {
+  await openDashboard(page);
+  await node(page, IDS.grafana).click();
+  await expect(node(page, IDS.grafana)).toHaveClass(/selected/);
+  const link = page.locator('.react-flow__edge[data-id="link-5"]');
+
+  await expect(link.getByText("metrics", { exact: true })).toBeVisible();
+});
+
 test("keyboard moves survive status refresh and reload", async ({ page }) => {
   await openDashboard(page);
   const service = node(page, IDS.postgres);

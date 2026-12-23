@@ -8,14 +8,14 @@ import {
   ConnectionLineType,
   Controls,
   Edge,
-  EdgeLabelRenderer,
   EdgeProps,
+  EdgeText,
   getSmoothStepPath,
   Handle,
   MarkerType,
   MiniMap,
   Node,
-  NodeChange,
+  NodeChangeset,
   NodeProps,
   NodeResizer,
   Position,
@@ -120,6 +120,13 @@ function getLinkColor(type: ServiceLinkType): string {
   return LINK_TYPES.find((candidate) => candidate.value === type)?.color || "var(--accent-gray)";
 }
 
+const edgeLabelProps = {
+  labelShowBg: true,
+  labelBgPadding: [5, 3] as [number, number],
+  labelBgBorderRadius: 5,
+  labelBgStyle: { fill: "var(--bg-card)", stroke: "var(--border-color)" },
+};
+
 function ServiceLinkEdge({
   sourceX,
   sourceY,
@@ -158,24 +165,29 @@ function ServiceLinkEdge({
   return (
     <>
       <BaseEdge path={edgePath} markerEnd={markerEnd} style={style} />
-      <EdgeLabelRenderer>
-        {data?.link.label && (
-          <span
-            className="flow-edge-label nodrag nopan"
-            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
-          >
-            {data.link.label}
-          </span>
-        )}
-        {data?.link.targetPort != null && (
-          <span
-            className="flow-edge-port nodrag nopan"
-            style={{ transform: `translate(-50%, -50%) translate(${portX}px, ${portY}px)` }}
-          >
-            :{data.link.targetPort}
-          </span>
-        )}
-      </EdgeLabelRenderer>
+      {data?.link.label && (
+        <EdgeText
+          {...edgeLabelProps}
+          x={labelX}
+          y={labelY}
+          label={data.link.label}
+          labelStyle={{ fill: "var(--text-muted)", fontSize: "0.7rem" }}
+        />
+      )}
+      {data?.link.targetPort != null && (
+        <EdgeText
+          {...edgeLabelProps}
+          x={portX}
+          y={portY}
+          label={`:${data.link.targetPort}`}
+          labelStyle={{
+            fill: "var(--primary)",
+            fontSize: "0.7rem",
+            fontFamily: "monospace",
+            fontWeight: 600,
+          }}
+        />
+      )}
     </>
   );
 }
@@ -615,7 +627,7 @@ function DashboardFlow(props: DashboardCanvasProps) {
 
   const dragging = useRef(false);
   const onNodesChange = useCallback(
-    (changes: NodeChange<ServiceFlowNode>[]) => {
+    (changes: NodeChangeset<ServiceFlowNode>) => {
       applyNodeChanges(changes);
 
       // Pointer drops have their own nesting logic. Keyboard moves emit a

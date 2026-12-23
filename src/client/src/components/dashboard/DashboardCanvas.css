@@ -101,28 +101,6 @@
   opacity: 0 !important;
   pointer-events: none !important;
 }
-.react-flow__edgelabel-renderer {
-  z-index: 5;
-}
-.flow-edge-label,
-.flow-edge-port {
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: 5px;
-  color: var(--text-muted);
-  font-size: 0.7rem;
-  line-height: 1;
-  padding: 3px 5px;
-  pointer-events: all;
-  position: absolute;
-  white-space: nowrap;
-  z-index: 10;
-}
-.flow-edge-port {
-  color: var(--primary);
-  font-family: monospace;
-  font-weight: 600;
-}
 .react-flow__edge-path {
   transition: stroke-width 120ms ease;
 }
