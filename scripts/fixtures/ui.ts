@@ -432,7 +432,7 @@ export const FILES = {
   ],
 };
 
-// Terminal output lines (ASCII + ANSI only — btoa-safe)
+// Terminal output lines (ASCII + ANSI only, btoa-safe)
 export const TERMINAL_LINES = [
   "",
   "\x1b[01;32mroot\x1b[00m@\x1b[01;34mtraefik\x1b[00m:/# traefik version",

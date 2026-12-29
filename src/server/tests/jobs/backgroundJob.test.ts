@@ -50,7 +50,7 @@ describe("BackgroundJob", () => {
 
   it("runs immediately when runImmediately is true", () => {
     // execute() calls run() synchronously before the first await, so no timer
-    // advancement is needed — the call is observable right after start().
+    // advancement is needed; the call is observable right after start().
     const job = new ImmediateJob();
 
     job.run.mockReturnValue(undefined);

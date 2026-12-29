@@ -5,7 +5,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 RUN apt-get update \
     && apt-get install -y --no-install-recommends attr build-essential python3 \
     && rm -rf /var/lib/apt/lists/* \
-    && npm install --global pnpm@11.20.0
+    && npm install --global pnpm@11.29.1
 WORKDIR /work
 ENV CI=true
 CMD ["sh", "-c", "pnpm install --frozen-lockfile && pnpm typecheck:e2e && pnpm test:e2e"]

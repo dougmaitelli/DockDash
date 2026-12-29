@@ -28,7 +28,7 @@ describe("GhcrProvider.scanRepositoryTags", () => {
 
   it("delegates to GenericRegistryProvider when no GitHub token is configured", async () => {
     // No token → super.scanRepositoryTags() is called. Verify delegation by confirming
-    // the GitHub Packages API is NOT used — internal generic-provider behavior is
+    // the GitHub Packages API is NOT used; internal generic-provider behavior is
     // tested in genericProvider.test.ts.
     mockAxios.get.mockResolvedValueOnce({ status: 200, headers: {}, data: { tags: ["v1.0.0"] } });
 

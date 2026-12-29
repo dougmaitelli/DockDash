@@ -104,8 +104,8 @@
   "discovery": {
     "dockerTitle": "Varredura de Contêineres Docker",
     "dockerDesc": "Varre o socket do Docker em busca de contêineres em execução no host local ou remoto",
-    "connected": "Conectado — {{version}} ({{running}} em execução / {{total}} total)",
-    "notConnected": "Não conectado — {{error}}",
+    "connected": "Conectado: {{version}} ({{running}} em execução / {{total}} total)",
+    "notConnected": "Não conectado: {{error}}",
     "checking": "Verificando...",
     "scanning": "Varrendo...",
     "scanDocker": "Varrer Docker",
@@ -113,10 +113,10 @@
     "networkDesc": "Varre intervalos CIDR em busca de serviços não-Docker na rede local",
     "cidrPlaceholder": "Adicionar CIDR (ex.: 10.0.0.0/8)",
     "addCidr": "Adicionar",
-    "invalidCidr": "CIDR inválido — formato esperado: x.x.x.x/xx",
+    "invalidCidr": "CIDR inválido. Formato esperado: x.x.x.x/xx",
     "duplicateCidr": "Este CIDR já está na lista",
     "deepScanLabel": "Varredura profunda",
-    "deepScanDesc": "(todas as 65535 portas — mais lento)",
+    "deepScanDesc": "(todas as 65535 portas, mais lento)",
     "scanNetwork": "Varrer Rede",
     "importAll": "Importar Todos ({{count}})",
     "foundContainers": "{{count}} contêineres encontrados",
@@ -140,7 +140,7 @@
     "notificationsDesc": "Envie alertas via Apprise quando serviços ficarem indisponíveis, se recuperarem ou tiverem atualizações de imagem.",
     "notificationsStatus": "Status",
     "notificationsConfigured": "Configurado",
-    "notificationsNotConfigured": "Não configurado — defina APPRISE_URL",
+    "notificationsNotConfigured": "Não configurado: defina APPRISE_URL",
     "notificationsTest": "Enviar Teste",
     "notificationsTestSent": "Enviado!",
     "notificationsTestFailed": "Falhou"
@@ -206,7 +206,7 @@
       "save": "Salvar",
       "saving": "Salvando...",
       "saved": "Salvo",
-      "binary": "Arquivo binário — não é possível exibir"
+      "binary": "Arquivo binário: não é possível exibir"
     },
     "container": {
       "stop": "Parar",
@@ -246,7 +246,7 @@
     "linkTargetPort": "Porta de Destino (opcional)",
     "linkTargetPortPlaceholder": "ex.: 8080",
     "linkProtocol": "Protocolo (opcional)",
-    "linkProtocolNone": "— nenhum —",
+    "linkProtocolNone": "Nenhum",
     "linkDescription": "Descrição (opcional)",
     "linkDescriptionPlaceholder": "Descreva o relacionamento...",
     "save": "Salvar",

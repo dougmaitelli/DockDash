@@ -118,7 +118,7 @@ function makeDockerSvc(containerState: string, overrides: Record<string, unknown
 
 // ── Tests ──
 
-describe("HealthCheckService — network service checks", () => {
+describe("HealthCheckService: network service checks", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockNotificationService.notify.mockResolvedValue(undefined);
@@ -225,7 +225,7 @@ describe("HealthCheckService — network service checks", () => {
   });
 });
 
-describe("HealthCheckService — Docker service checks", () => {
+describe("HealthCheckService: Docker service checks", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockNotificationService.notify.mockResolvedValue(undefined);
@@ -369,7 +369,7 @@ describe("HealthCheckService — Docker service checks", () => {
   });
 });
 
-describe("HealthCheckService — status-change notifications", () => {
+describe("HealthCheckService: status-change notifications", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockNotificationService.notify.mockResolvedValue(undefined);
@@ -487,7 +487,7 @@ describe("HealthCheckService.checkAllServices", () => {
   });
 });
 
-describe("HealthCheckService — grouped status notifications", () => {
+describe("HealthCheckService: grouped status notifications", () => {
   function setupCycle(entries: { name: string; previous: ServiceStatus; state: string }[]) {
     const services = entries.map(({ name, previous }) => ({
       ...makeDockerSvc(""),
@@ -610,7 +610,7 @@ describe("HealthCheckService — grouped status notifications", () => {
   });
 });
 
-describe("HealthCheckService — flag interaction scenarios", () => {
+describe("HealthCheckService: flag interaction scenarios", () => {
   // Docker service that is currently DOWN so DOWN→UP triggers a status notification.
   function makeDownDockerSvc(id: string) {
     return {

@@ -117,12 +117,12 @@ export class ChangelogService {
           );
         } else {
           logger.warn(
-            `Changelog: "${service.name}" image has no ${OCI_SOURCE_LABEL} label — falling back to image name resolution`,
+            `Changelog: "${service.name}" image has no ${OCI_SOURCE_LABEL} label; falling back to image name resolution`,
           );
         }
       } catch (err) {
         logger.warn(
-          `Changelog: failed to inspect image for "${service.name}" — falling back to image name resolution:`,
+          `Changelog: failed to inspect image for "${service.name}"; falling back to image name resolution:`,
           httpErrorSummary(err),
         );
       }
@@ -219,13 +219,13 @@ export class ChangelogService {
 
           if (status !== 404) {
             logger.warn(
-              `Changelog: unexpected HTTP ${status} fetching release tag "${candidate}" for ${repo} —`,
+              `Changelog: unexpected HTTP ${status} fetching release tag "${candidate}" for ${repo}:`,
               httpErrorSummary(err),
             );
           }
         } else {
           logger.warn(
-            `Changelog: error fetching release tag "${candidate}" for ${repo} — ${httpErrorSummary(err)}`,
+            `Changelog: error fetching release tag "${candidate}" for ${repo}: ${httpErrorSummary(err)}`,
           );
         }
         // try next candidate
@@ -316,7 +316,7 @@ export class ChangelogService {
           break;
         }
       } catch (err) {
-        logger.warn(`Changelog: failed to list releases for ${repo} — ${httpErrorSummary(err)}`);
+        logger.warn(`Changelog: failed to list releases for ${repo}: ${httpErrorSummary(err)}`);
         break;
       }
     }

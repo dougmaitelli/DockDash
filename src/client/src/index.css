@@ -1,5 +1,5 @@
 /*
-  Full Tailwind import — includes preflight (CSS reset), theme tokens, and utilities.
+  Full Tailwind import: includes preflight (CSS reset), theme tokens, and utilities.
   Preflight removes browser default button borders/backgrounds, resets margins/paddings,
   and normalises elements so our Tailwind utility classes are the sole source of styles.
 */
@@ -167,7 +167,7 @@ main {
   --radius-md: var(--radius);
   --radius-lg: calc(var(--radius) + 4px);
   --radius-xl: calc(var(--radius) + 8px);
-  /* App accent colours — enables bg-accent-blue, text-accent-green, bg-accent-blue/10, etc. */
+  /* App accent colours: enables bg-accent-blue, text-accent-green, bg-accent-blue/10, etc. */
   --color-accent-blue: var(--accent-blue);
   --color-accent-blue-dark: var(--accent-blue-dark);
   --color-accent-blue-lighter: var(--accent-blue-lighter);
@@ -181,12 +181,12 @@ main {
   --color-accent-gray: var(--accent-gray);
   --color-text-light: var(--text-light);
   --color-border-hover: var(--border-hover);
-  /* Black alpha tokens — for shadows and overlays */
+  /* Black alpha tokens: for shadows and overlays */
   --color-black-alpha-20: var(--black-alpha-20);
   --color-black-alpha-30: var(--black-alpha-30);
   --color-black-alpha-40: var(--black-alpha-40);
   --color-black-alpha-50: var(--black-alpha-50);
-  /* Named shadow tokens — avoids var() inside arbitrary shadow values */
+  /* Named shadow tokens: avoids var() inside arbitrary shadow values */
   --shadow-modal: 0 20px 60px var(--black-alpha-50);
   --shadow-tooltip: 0 2px 8px var(--black-alpha-30);
   --shadow-port-glow: 0 0 8px color-mix(in srgb, var(--primary) 50%, transparent);

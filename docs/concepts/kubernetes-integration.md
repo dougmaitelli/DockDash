@@ -68,7 +68,7 @@ Both endpoints are accessed through the authenticated Kubernetes API server node
 proxy. `get` on `nodes/proxy` is optional and grants broader kubelet access than
 metrics alone; omit that rule if it is inappropriate for your service account.
 Denied access, missing counters, or runtimes without cAdvisor disk counters show
-“—” for those measurements while CPU and memory continue working. Node endpoint
+“-” for those measurements while CPU and memory continue working. Node endpoint
 responses are shared for five seconds to avoid scraping once per container.
 
 References: [Kubernetes node metrics](https://kubernetes.io/docs/reference/instrumentation/node-metrics/)

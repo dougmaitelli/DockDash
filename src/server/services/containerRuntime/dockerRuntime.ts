@@ -131,7 +131,7 @@ export class DockerRuntime implements ContainerRuntime {
 
       const containerPorts = container.Ports || [];
       // Docker emits one entry per IP family (IPv4 + IPv6) for each binding,
-      // so deduplicate by PrivatePort — one PublicPort per unique container port.
+      // so deduplicate by PrivatePort: one PublicPort per unique container port.
       const seenPrivate = new Set<number>();
       const hostPorts = containerPorts
         .filter(
@@ -274,7 +274,7 @@ export class DockerRuntime implements ContainerRuntime {
     const cpuPercent = systemDelta > 0 ? Math.min((cpuDelta / systemDelta) * 100, 100) : 0;
 
     const mem = raw.memory_stats;
-    // cgroup v2 uses inactive_file; v1 exposes cache — both should be subtracted
+    // cgroup v2 uses inactive_file; v1 exposes cache; both should be subtracted
     const memCache = mem.stats?.inactive_file ?? mem.stats?.cache ?? 0;
     const memoryUsed = (mem.usage ?? 0) - memCache;
     const memoryLimit = mem.limit ?? 0;

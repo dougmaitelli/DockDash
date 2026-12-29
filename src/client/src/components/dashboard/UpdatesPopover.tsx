@@ -58,9 +58,9 @@ export function UpdatesPopover({ services, onSelect }: UpdatesPopoverProps) {
                 >
                   <span className="text-sm font-medium text-foreground truncate">{s.name}</span>
                   <span className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground shrink-0">
-                    <span className="font-mono">{s.metadata?.imageTag ?? "—"}</span>
+                    <span className="font-mono">{s.metadata?.imageTag ?? "-"}</span>
                     <Icons.ArrowRight size={11} />
-                    <span className="font-mono text-warning">{updateLabel(s.metadata) ?? "—"}</span>
+                    <span className="font-mono text-warning">{updateLabel(s.metadata) ?? "-"}</span>
                   </span>
                 </button>
                 <ComposeUpdate service={s} />

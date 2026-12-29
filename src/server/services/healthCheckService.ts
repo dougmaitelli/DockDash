@@ -89,7 +89,7 @@ export class HealthCheckService extends ConcurrentService {
         `Health check failed for Docker service "${service.name}": ${err instanceof Error ? err.message : String(err)}`,
       );
 
-      // Can't reach the Docker host — state is unknown, not necessarily down.
+      // Can't reach the Docker host; state is unknown, not necessarily down.
       return ServiceStatus.UNKNOWN;
     }
   }

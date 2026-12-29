@@ -2,7 +2,7 @@ import type { ComponentPropsWithoutRef } from "react";
 
 import { Input } from "@/components/ui/Input";
 
-// Blocks all non-digit keystrokes — browsers (especially Firefox) allow
+// Blocks all non-digit keystrokes: browsers (especially Firefox) allow
 // arbitrary letters in <input type="number"> without this guard.
 const DIGIT_CONTROL_KEYS = new Set([
   "Backspace",

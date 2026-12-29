@@ -83,7 +83,7 @@ After saving the settings, use **Send Test** in DockDash to verify the complete 
 
 Certificate monitoring applies to services explicitly configured with the HTTPS protocol. Its state
 is persisted, so DockDash only notifies when a certificate changes state or crosses another expiry
-threshold—not on every check or application restart.
+threshold, not on every check or application restart.
 
 | Variable                        | Default       | Description                                                                     |
 | ------------------------------- | ------------- | ------------------------------------------------------------------------------- |

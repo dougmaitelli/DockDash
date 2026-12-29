@@ -47,7 +47,7 @@ describe("DockerHubProvider.scanRepositoryTags", () => {
     expect(complete).toBe(true);
     expect(mockAxios.get).toHaveBeenCalledTimes(2);
     expect(tags).toContain("1.104");
-    // "1.99" appears in both pages — should only appear once
+    // "1.99" appears on both pages but should only appear once in the result
     expect(tags.filter((t) => t === "1.99")).toHaveLength(1);
   });
 

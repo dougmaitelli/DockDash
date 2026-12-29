@@ -139,7 +139,7 @@ export async function scanPages<T>(
       cursor = validUrl(result.next, cursor, HttpFailureCode.INVALID_PAGINATION_URL);
     } catch (error) {
       logger.warn(
-        `Registry scan: incomplete ${first.host}${first.pathname} — ${httpErrorSummary(error)}`,
+        `Registry scan: incomplete ${first.host}${first.pathname}: ${httpErrorSummary(error)}`,
       );
 
       return { complete: false, failed: true };

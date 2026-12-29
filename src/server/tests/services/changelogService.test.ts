@@ -371,7 +371,7 @@ describe("ChangelogService", () => {
     it("returns available:false when no GitHub repo can be resolved", async () => {
       const svc = makeService({ metadata: { image: "app", imageTag: "1.2" } });
 
-      // Bare library image — no owner/repo to try as GitHub
+      // Bare library image: no owner/repo to try as GitHub
       const result = await changelogService.fetchChangelog(svc);
 
       expect(result.available).toBe(false);
@@ -757,7 +757,7 @@ describe("ChangelogService", () => {
       const result2 = await changelogService.fetchChangelog(svc);
 
       expect(result1).toEqual(result2);
-      // Only one HTTP call — the second hit the cache
+      // Only one HTTP call; the second hit the cache
       expect(mockAxios.get).toHaveBeenCalledTimes(1);
     });
   });

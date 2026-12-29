@@ -45,7 +45,7 @@ export function LiveCertificateSummary({ certificate }: { certificate: TlsCertif
         <span className="text-right text-secondary-foreground">{expiration}</span>
         <span className="text-muted-foreground">{t("certificates.fields.issuer")}</span>
         <span className="text-right text-secondary-foreground truncate">
-          {certificate.issuer ?? "—"}
+          {certificate.issuer ?? "-"}
         </span>
         <span className="text-muted-foreground">{t("certificates.fields.trusted")}</span>
         <span className="text-right text-secondary-foreground">
@@ -58,14 +58,14 @@ export function LiveCertificateSummary({ certificate }: { certificate: TlsCertif
           className="text-right text-secondary-foreground truncate"
           title={certificate.serial ?? undefined}
         >
-          {certificate.serial ?? "—"}
+          {certificate.serial ?? "-"}
         </span>
         <span className="text-muted-foreground">{t("certificates.fields.sha256Fingerprint")}</span>
         <span
           className="text-right text-secondary-foreground truncate font-mono text-xs"
           title={certificate.fingerprintSha256 ?? undefined}
         >
-          {certificate.fingerprintSha256 ?? "—"}
+          {certificate.fingerprintSha256 ?? "-"}
         </span>
       </div>
 

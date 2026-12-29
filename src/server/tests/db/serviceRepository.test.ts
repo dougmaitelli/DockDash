@@ -84,7 +84,7 @@ describe("updateService", () => {
     expect(updated.host).toBe("2.2.2.2");
     expect(updated.ports).toEqual([8080]);
 
-    // Verify the change was persisted — not just returned by the method
+    // Verify the change was persisted, not just returned by the method
     const retrieved = svcRepo.getService(svc.id!);
 
     expect(retrieved).toMatchObject({ name: "new", host: "2.2.2.2", ports: [8080] });

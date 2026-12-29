@@ -92,7 +92,7 @@ app.use("/auth", authRoutes);
 // Protect all API routes, including unauthenticated health checks
 app.use("/api", apiRateLimit);
 
-// Health checks (no auth required — used by container orchestrators)
+// Health checks (no auth required: used by container orchestrators)
 app.use("/api", healthRoutes);
 
 // CSRF defense: reject browser requests initiated from a different site so
@@ -100,7 +100,7 @@ app.use("/api", healthRoutes);
 // can't piggyback on an admin's session. Modern browsers are caught by
 // Sec-Fetch-Site; legacy browsers without that header are caught by the
 // Origin check below. Non-browser clients send neither header and pass
-// through — they have no ambient cookie to abuse anyway.
+// through; they have no ambient cookie to abuse anyway.
 app.use("/api", (req, res, next) => {
   const site = req.get("sec-fetch-site");
 

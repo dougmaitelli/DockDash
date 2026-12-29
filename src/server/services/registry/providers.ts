@@ -6,7 +6,7 @@ import type { RegistryProvider } from "./types.js";
 
 type RegistryEntry = { url: string; Provider: new () => RegistryProvider };
 
-// Add an entry here to support a new registry — the router picks it up automatically.
+// Add an entry here to support a new registry; the router picks it up automatically.
 export const Registry: Record<string, RegistryEntry> = {
   DOCKER_HUB: { url: "registry-1.docker.io", Provider: DockerHubProvider },
   GHCR: { url: "ghcr.io", Provider: GhcrProvider },

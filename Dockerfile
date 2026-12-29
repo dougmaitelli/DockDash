@@ -9,7 +9,7 @@ WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN apk add --no-cache python3 make g++ && \
-    npm install --global pnpm@11.20.0 && pnpm install --frozen-lockfile
+    npm install --global pnpm@11.29.1 && pnpm install --frozen-lockfile
 
 COPY . .
 RUN pnpm run build

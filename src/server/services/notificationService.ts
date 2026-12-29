@@ -17,7 +17,7 @@ class NotificationService {
     const urls = config.appriseUrls;
     const tags = config.appriseTags;
     const payload = {
-      title: `${APP_NAME} — ${title}`,
+      title: `${APP_NAME}: ${title}`,
       body,
       type,
       ...(urls.length > 0 ? { urls } : {}),

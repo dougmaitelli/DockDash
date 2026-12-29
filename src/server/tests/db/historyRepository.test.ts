@@ -148,7 +148,7 @@ describe("cleanOldHistory", () => {
     histRepo.addHealthHistory(svc.id!, ServiceStatus.UP);
     histRepo.addResourceStatsHistory(svc.id!, 10, 20);
 
-    // 30-day TTL — the records we just added are within the window
+    // 30-day TTL: the records we just added are within the window
     const deleted = histRepo.cleanOldHistory(30);
 
     expect(deleted).toBe(0);
@@ -214,7 +214,7 @@ describe("rollupHistory", () => {
 
     histRepo.addHealthHistory(svc.id!, ServiceStatus.UP);
 
-    // cutoff = floor(now / 5min) * 5min — record's checkedAt is NOW, which
+    // cutoff = floor(now / 5min) * 5min: record's checkedAt is NOW, which
     // equals the cutoff exactly, so it must stay in raw
     const { health } = histRepo.rollupHistory();
 
@@ -336,11 +336,11 @@ describe("rollupHistory", () => {
       vi.setSystemTime(now - 20 * 60_000);
       histRepo.addHealthHistory(svc.id!, ServiceStatus.UP);
 
-      // Advance to "now" and roll up — the record is safely in a past 5-min bucket
+      // Advance to "now" and roll up; the record is safely in a past 5-min bucket
       vi.setSystemTime(now);
       histRepo.rollupHistory();
 
-      // Write DOWN record now (current open bucket — stays in raw)
+      // Write DOWN record now (current open bucket: stays in raw)
       histRepo.addHealthHistory(svc.id!, ServiceStatus.DOWN);
 
       // 1 day / 90 buckets → 16 min per display bucket

@@ -27,7 +27,7 @@ describe("LogService", () => {
     return (await import("@server/lib/logService.js")).logger;
   }
 
-  it("defaults to info level — suppresses debug", async () => {
+  it("defaults to info level: suppresses debug", async () => {
     const logger = await makeLogger();
 
     logger.debug("debug msg");

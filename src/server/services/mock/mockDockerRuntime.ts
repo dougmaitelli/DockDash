@@ -103,7 +103,7 @@ function vary(base: number, variance: number): number {
 
 function varyCpu(base: number): number {
   const r = Math.random();
-  // 15% high spike, 25% elevated, 60% normal — each expressed as a target value
+  // 15% high spike, 25% elevated, 60% normal, each expressed as a target value
   const target =
     r < 0.15 ? 80 + Math.random() * 20 : r < 0.4 ? base + 20 + Math.random() * 35 : base;
   const noise = (Math.random() - 0.5) * 30;
@@ -142,7 +142,7 @@ function findContainer(id?: string): MockContainerDef | undefined {
   return MOCK_CONTAINERS.find((c) => MOCK_CONTAINER_IDS.get(c.name) === id);
 }
 
-// Proxy-stub for Docker.Container — stores the service ID so getContainerStats
+// Proxy-stub for Docker.Container: stores the service ID so getContainerStats
 // can look up the per-container CPU/memory profile.
 function stubContainer(
   serviceId: string,
@@ -192,7 +192,7 @@ const MOCK_LOG_LINES = [
 ];
 
 // ---------------------------------------------------------------------------
-// MockDockerRuntime — extends DockerRuntime to guarantee interface compatibility
+// MockDockerRuntime: extends DockerRuntime to guarantee interface compatibility
 // ---------------------------------------------------------------------------
 
 export class MockDockerRuntime extends DockerRuntime {

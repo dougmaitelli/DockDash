@@ -16,7 +16,7 @@ const PERIODS = [1, 7, 30] as const;
 type Period = (typeof PERIODS)[number];
 
 function formatBytes(bytes: number | null): string {
-  if (bytes === null) return "—";
+  if (bytes === null) return "-";
 
   if (bytes === 0) return "0 B";
 

@@ -223,7 +223,7 @@ class Config {
   }
 }
 
-// Declaration merge — gives TypeScript visibility into the auto-generated schema getters.
+// Declaration merge: gives TypeScript visibility into the auto-generated schema getters.
 interface Config extends SchemaConfig {}
 
 export const config = new Config();

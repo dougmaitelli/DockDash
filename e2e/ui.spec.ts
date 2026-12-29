@@ -193,7 +193,7 @@ test("empty discovery and CIDR validation", async ({ page, request }) => {
   await page.getByPlaceholder("Add CIDR (e.g., 10.0.0.0/8)").fill("invalid");
   await page.getByPlaceholder("Add CIDR (e.g., 10.0.0.0/8)").press("Enter");
 
-  await expect(page.getByText("Invalid CIDR — expected format: x.x.x.x/xx")).toBeVisible();
+  await expect(page.getByText("Invalid CIDR. Expected format: x.x.x.x/xx")).toBeVisible();
   await screenshot(page, "discovery-validation.png", true);
 });
 

@@ -208,10 +208,10 @@ export default function Discovery() {
                 h.connected ? (
                   <StatusBadge key={h.id} ok={true}>
                     <Icons.Check size={12} />
-                    <span className="max-w-48 truncate" title={`${h.name} — ${h.host}`}>
+                    <span className="max-w-48 truncate" title={`${h.name}: ${h.host}`}>
                       {h.name}
                     </span>{" "}
-                    —{" "}
+                    ·{" "}
                     {t("discovery.connected", {
                       version: h.serverVersion,
                       running: h.containersRunning,
@@ -221,10 +221,10 @@ export default function Discovery() {
                 ) : (
                   <StatusBadge key={h.id} ok={false}>
                     <Icons.X size={12} />
-                    <span className="max-w-48 truncate" title={`${h.name} — ${h.host}`}>
+                    <span className="max-w-48 truncate" title={`${h.name}: ${h.host}`}>
                       {h.name}
                     </span>{" "}
-                    — {t("discovery.notConnected", { error: h.error })}
+                    · {t("discovery.notConnected", { error: h.error })}
                   </StatusBadge>
                 ),
               )
@@ -302,7 +302,7 @@ export default function Discovery() {
             <div className="mb-3 flex flex-col items-start gap-1">
               {kubernetesHealth?.map((item) => (
                 <StatusBadge key={item.context} ok={item.connected}>
-                  {item.context} — {item.connected ? `${item.pods ?? 0} pods` : item.error}
+                  {item.context} · {item.connected ? `${item.pods ?? 0} pods` : item.error}
                 </StatusBadge>
               ))}
             </div>

@@ -79,7 +79,7 @@ export class RegistryClient {
       return await getProvider(ref.registry).resolveDigestVersions(ref, digests, lookup);
     } catch (err) {
       logger.warn(
-        `Registry: failed to resolve versions for ${ref.registry}/${ref.repository} — ${httpErrorSummary(err)}`,
+        `Registry: failed to resolve versions for ${ref.registry}/${ref.repository}: ${httpErrorSummary(err)}`,
       );
 
       return new Map();
@@ -103,7 +103,7 @@ export class RegistryClient {
       return result.tags;
     } catch (err) {
       logger.warn(
-        `Registry: failed to fetch tags for ${ref.registry}/${ref.repository} — ${httpErrorSummary(err)}`,
+        `Registry: failed to fetch tags for ${ref.registry}/${ref.repository}: ${httpErrorSummary(err)}`,
       );
 
       return null;

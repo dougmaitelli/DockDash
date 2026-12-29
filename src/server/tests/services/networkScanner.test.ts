@@ -283,7 +283,7 @@ describe("NetworkScanner.scanNetworkStream", () => {
   it("yields a service with empty ports for a host with no open ports", async () => {
     const pingSweepLines = ["Host: 192.168.1.10 (silent.local) Status: Up"];
 
-    // Port scan returns a host line but no Ports entry — no open ports
+    // Port scan returns a host line but no Ports entry: no open ports
     const portScanOutput = "Host: 192.168.1.10 (silent.local) Status: Up\n";
 
     let spawnCallCount = 0;
@@ -300,7 +300,7 @@ describe("NetworkScanner.scanNetworkStream", () => {
       results.push(...batch);
     }
 
-    // The host is alive but has no open ports — scanHost still returns a service
+    // The host is alive but has no open ports; scanHost still returns a service
     expect(results).toHaveLength(1);
     expect((results[0] as { host: string }).host).toBe("192.168.1.10");
     expect((results[0] as { ports: number[] }).ports).toHaveLength(0);

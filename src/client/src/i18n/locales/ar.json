@@ -114,8 +114,8 @@
   "discovery": {
     "dockerTitle": "فحص حاويات Docker",
     "dockerDesc": "افحص مقبس Docker بحثًا عن الحاويات العاملة على المضيف أو على مضيف Docker بعيد",
-    "connected": "متصل — {{version}} ({{running}} قيد التشغيل / {{total}} الإجمالي)",
-    "notConnected": "غير متصل — {{error}}",
+    "connected": "متصل: {{version}} ({{running}} قيد التشغيل / {{total}} الإجمالي)",
+    "notConnected": "غير متصل: {{error}}",
     "checking": "جارٍ التحقق...",
     "scanning": "جارٍ الفحص...",
     "scanDocker": "فحص Docker",
@@ -123,10 +123,10 @@
     "networkDesc": "افحص نطاقات CIDR بحثًا عن خدمات غير Docker في شبكتك المحلية",
     "cidrPlaceholder": "أضف CIDR (مثال: 10.0.0.0/8)",
     "addCidr": "إضافة",
-    "invalidCidr": "CIDR غير صالح — الصيغة المتوقعة: x.x.x.x/xx",
+    "invalidCidr": "CIDR غير صالح. الصيغة المتوقعة: x.x.x.x/xx",
     "duplicateCidr": "هذا الـ CIDR موجود في القائمة بالفعل",
     "deepScanLabel": "فحص عميق",
-    "deepScanDesc": "(كل المنافذ الـ 65535 — أبطأ)",
+    "deepScanDesc": "(كل المنافذ الـ 65535، أبطأ)",
     "scanNetwork": "فحص الشبكة",
     "importAll": "استيراد الكل ({{count}})",
     "foundContainers": "الحاويات التي عُثر عليها: {{count}}",
@@ -150,7 +150,7 @@
     "notificationsDesc": "أرسل تنبيهات عبر Apprise عندما تتوقف الخدمات أو تتعافى أو تتوفر لها تحديثات للصور.",
     "notificationsStatus": "الحالة",
     "notificationsConfigured": "مُعدّة",
-    "notificationsNotConfigured": "غير مُعدّة — اضبط APPRISE_URL",
+    "notificationsNotConfigured": "غير مُعدّة: اضبط APPRISE_URL",
     "notificationsTest": "إرسال تجربة",
     "notificationsTestSent": "تم الإرسال!",
     "notificationsTestFailed": "فشل"
@@ -216,7 +216,7 @@
       "save": "حفظ",
       "saving": "جارٍ الحفظ...",
       "saved": "تم الحفظ",
-      "binary": "ملف ثنائي — لا يمكن عرضه"
+      "binary": "ملف ثنائي: لا يمكن عرضه"
     },
     "container": {
       "stop": "إيقاف",
@@ -256,7 +256,7 @@
     "linkTargetPort": "المنفذ الهدف (اختياري)",
     "linkTargetPortPlaceholder": "مثال: 8080",
     "linkProtocol": "البروتوكول (اختياري)",
-    "linkProtocolNone": "— بلا —",
+    "linkProtocolNone": "بلا",
     "linkDescription": "الوصف (اختياري)",
     "linkDescriptionPlaceholder": "صف العلاقة...",
     "save": "حفظ",

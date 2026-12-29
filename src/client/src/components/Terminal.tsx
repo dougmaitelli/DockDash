@@ -172,7 +172,7 @@ export function Terminal({ serviceId }: TerminalProps) {
         <div className="flex items-center gap-1.5">
           <span className={statusDotClass} />
           <span className="text-[0.7rem] text-muted-foreground">{statusLabel}</span>
-          {errorMsg && <span className="text-[0.7rem] text-destructive">— {errorMsg}</span>}
+          {errorMsg && <span className="text-[0.7rem] text-destructive">{errorMsg}</span>}
         </div>
         {status === "disconnected" && (
           <button

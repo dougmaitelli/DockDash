@@ -1,4 +1,4 @@
-// Development-only mock entry point — not included in production builds.
+// Development-only mock entry point, not included in production builds.
 // Sets up an in-memory database and mock Docker service before starting the server.
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,6 +31,6 @@ logger.info(`Mock Compose file: ${file}`);
 
 setupMockDatabase();
 overrideDockerRuntime(new MockDockerRuntime(file));
-logger.info("Mock mode enabled — in-memory database seeded, MockDockerRuntime active");
+logger.info("Mock mode enabled: in-memory database seeded, MockDockerRuntime active");
 
 await import("./index.js");

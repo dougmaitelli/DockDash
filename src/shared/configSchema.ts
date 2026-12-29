@@ -69,10 +69,10 @@ type InferValue<E extends SchemaEntry> = E["type"] extends "boolean-disable"
         ? string
         : number;
 
-/** All schema entries — used by the Config class declaration merge. */
+/** All schema entries: used by the Config class declaration merge. */
 export type SchemaConfig = { [K in ConfigKey]: InferValue<(typeof CONFIG_SCHEMA)[K]> };
 
-/** Client-visible entries only (showOnUi: true) — used by DashboardConfig. */
+/** Client-visible entries only (showOnUi: true): used by DashboardConfig. */
 type ClientKey = {
   [K in ConfigKey]: (typeof CONFIG_SCHEMA)[K] extends { showOnUi: true } ? K : never;
 }[ConfigKey];

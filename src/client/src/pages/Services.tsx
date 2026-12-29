@@ -472,7 +472,7 @@ export default function Services() {
                           ))}
                         </div>
                       ) : (
-                        <span className="font-mono text-xs text-muted-foreground">—</span>
+                        <span className="font-mono text-xs text-muted-foreground">-</span>
                       )}
                     </td>
                     <td className="px-4 py-3">
@@ -522,7 +522,7 @@ export default function Services() {
                           )}
                         </div>
                       ) : (
-                        <span className="font-mono text-xs text-muted-foreground">—</span>
+                        <span className="font-mono text-xs text-muted-foreground">-</span>
                       )}
                     </td>
                     <td
@@ -548,7 +548,7 @@ export default function Services() {
                           )}
                         </div>
                       ) : (
-                        <span className="font-mono text-xs text-muted-foreground">—</span>
+                        <span className="font-mono text-xs text-muted-foreground">-</span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-right">

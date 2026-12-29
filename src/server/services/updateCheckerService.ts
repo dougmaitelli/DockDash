@@ -214,7 +214,7 @@ export class UpdateCheckerService extends ConcurrentService {
       if (parsed) {
         const allTags = await registryClient.getRepositoryTags(ref, parsed.prefix, signal);
 
-        if (!allTags?.length) return null; // Can't determine — preserve existing status
+        if (!allTags?.length) return null; // Can't determine; preserve existing status
 
         let highest = parsed;
         let highestTag: string | undefined;

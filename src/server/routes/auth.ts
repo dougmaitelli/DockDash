@@ -45,7 +45,7 @@ const authorizationRateLimit = rateLimit({
 
 router.use(authorizationRateLimit);
 
-// Returns current auth state — always 200 so the client can bootstrap without error handling
+// Returns current auth state: always 200 so the client can bootstrap without error handling
 router.get("/me", (req, res) => {
   if (!config.oidcEnabled) {
     res.json({ enabled: false, user: null });

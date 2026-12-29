@@ -104,8 +104,8 @@
   "discovery": {
     "dockerTitle": "Docker Container Scan",
     "dockerDesc": "Scan the Docker socket for running containers on the host or remote Docker host",
-    "connected": "Connected — {{version}} ({{running}} running / {{total}} total)",
-    "notConnected": "Not Connected — {{error}}",
+    "connected": "Connected: {{version}} ({{running}} running / {{total}} total)",
+    "notConnected": "Not Connected: {{error}}",
     "checking": "Checking...",
     "scanning": "Scanning...",
     "scanDocker": "Scan Docker",
@@ -113,10 +113,10 @@
     "networkDesc": "Scan CIDR ranges for non-Docker services on your local network",
     "cidrPlaceholder": "Add CIDR (e.g., 10.0.0.0/8)",
     "addCidr": "Add",
-    "invalidCidr": "Invalid CIDR — expected format: x.x.x.x/xx",
+    "invalidCidr": "Invalid CIDR. Expected format: x.x.x.x/xx",
     "duplicateCidr": "This CIDR is already in the list",
     "deepScanLabel": "Deep scan",
-    "deepScanDesc": "(all 65535 ports — slower)",
+    "deepScanDesc": "(all 65535 ports, slower)",
     "scanNetwork": "Scan Network",
     "importAll": "Import All ({{count}})",
     "foundContainers": "Found {{count}} containers",
@@ -140,7 +140,7 @@
     "notificationsDesc": "Send alerts via Apprise when services go down, recover, or have image updates available.",
     "notificationsStatus": "Status",
     "notificationsConfigured": "Configured",
-    "notificationsNotConfigured": "Not configured — set APPRISE_URL",
+    "notificationsNotConfigured": "Not configured: set APPRISE_URL",
     "notificationsTest": "Send Test",
     "notificationsTestSent": "Sent!",
     "notificationsTestFailed": "Failed"
@@ -206,7 +206,7 @@
       "save": "Save",
       "saving": "Saving...",
       "saved": "Saved",
-      "binary": "Binary file — cannot display"
+      "binary": "Binary file: cannot display"
     },
     "container": {
       "stop": "Stop",
@@ -246,7 +246,7 @@
     "linkTargetPort": "Target Port (optional)",
     "linkTargetPortPlaceholder": "e.g., 8080",
     "linkProtocol": "Protocol (optional)",
-    "linkProtocolNone": "— none —",
+    "linkProtocolNone": "None",
     "linkDescription": "Description (optional)",
     "linkDescriptionPlaceholder": "Describe the relationship...",
     "save": "Save",

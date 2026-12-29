@@ -21,7 +21,7 @@ export class TagParser {
     return { version, prefix, suffix, parts };
   }
 
-  // Treats "" and "v" as the same prefix — projects often add/drop the "v" between releases.
+  // Treats "" and "v" as the same prefix; projects often add/drop the "v" between releases.
   static prefixMatches(a: string, b: string): boolean {
     const norm = (p: string) => (p === "v" ? "" : p);
 

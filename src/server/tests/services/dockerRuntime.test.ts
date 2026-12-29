@@ -124,7 +124,7 @@ describe("DockerRuntime.parseImage (via scanDockerContainers)", () => {
     expect(map.get("my-app")).toMatchObject(expected);
   });
 
-  it("deduplicates IPv4/IPv6 port bindings — only one entry per PrivatePort", async () => {
+  it("deduplicates IPv4/IPv6 port bindings: only one entry per PrivatePort", async () => {
     mockDocker.listContainers.mockResolvedValue(CONTAINER_LIST);
 
     const svc = new DockerRuntime();
@@ -515,7 +515,7 @@ describe("DockerRuntime.getContainerStats", () => {
   });
 });
 
-describe("DockerRuntime.openLogStream — multiplexed (non-TTY) demux", () => {
+describe("DockerRuntime.openLogStream: multiplexed (non-TTY) demux", () => {
   function makeFrame(type: number, payload: string): Buffer {
     const payloadBuf = Buffer.from(payload);
     const header = Buffer.alloc(DOCKER_STREAM_HEADER_SIZE);

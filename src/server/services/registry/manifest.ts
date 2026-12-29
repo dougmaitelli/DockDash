@@ -44,7 +44,7 @@ export async function fetchManifestDigest(
       });
     } catch (err) {
       logger.warn(
-        `Registry: failed to fetch manifest digest for ${ref.registry}/${ref.repository}:${ref.tag} — ${httpErrorSummary(err)}`,
+        `Registry: failed to fetch manifest digest for ${ref.registry}/${ref.repository}:${ref.tag}: ${httpErrorSummary(err)}`,
       );
 
       return null;
