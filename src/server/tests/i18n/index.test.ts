@@ -14,6 +14,7 @@ describe("server i18n", () => {
     expect(t("notifications.updateAvailable", undefined, "pt-BR")).toBe(
       "⚠️ Atualização Disponível",
     );
+    expect(t("notifications.updateAvailable", undefined, "zh-TW")).toBe("⚠️ 有可用更新");
   });
 
   it("falls back to English for an unsupported language", () => {
